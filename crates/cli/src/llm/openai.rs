@@ -16,8 +16,8 @@ impl OpenAiCompatible {
     pub fn from_env() -> Result<Self, LlmError> {
         let var = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
         let base = var("OPENAI_BASE_URL").unwrap_or_else(|| "https://api.openai.com/v1".into());
-        let model = var("ELENCHUS_MODEL")
-            .ok_or_else(|| LlmError::Config("set ELENCHUS_MODEL to the model name your OpenAI-compatible server expects".into()))?;
+        let model = var("MENO_MODEL")
+            .ok_or_else(|| LlmError::Config("set MENO_MODEL to the model name your OpenAI-compatible server expects".into()))?;
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(600)))
             .http_status_as_error(false)

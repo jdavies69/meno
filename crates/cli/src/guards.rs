@@ -4,8 +4,8 @@
 
 use crate::llm::schema::{ExtractOut, GradeCorrectness, GradeOut};
 use crate::store::{Anchor, Chunk, KcContent, Misconception, RubricPoint};
-use elenchus_core::diagnostic::MAX_KCS;
-use elenchus_core::{Correctness, Edge, Evidence, KcGraph};
+use meno_core::diagnostic::MAX_KCS;
+use meno_core::{Correctness, Edge, Evidence, KcGraph};
 use std::collections::{BTreeMap, BTreeSet};
 
 // ------------------------------------------------------------------ text

@@ -1,4 +1,4 @@
-# elenchus — design, as built
+# meno — design, as built
 
 A single-binary local learning engine: FSRS memory modelling per knowledge
 component (KC), a prerequisite graph with fractional implicit repetition (FIRe),
@@ -18,27 +18,27 @@ is not done.
 ## Running it
 
 ```
-cargo build --release                      # target/release/elenchus
-export ANTHROPIC_API_KEY=...               # or ELENCHUS_PROVIDER=openai, OPENAI_API_KEY,
-                                           #    OPENAI_BASE_URL, ELENCHUS_MODEL
-elenchus learn https://example.com/article # or a file, or "a topic in a sentence"
-elenchus study                             # placement first, then what is due
-elenchus status | calibrate | optimise | replay | courses
-elenchus eval                              # guard suite, no model needed
-elenchus eval --live --save run.json       # grader agreement with labels (calls the model)
+cargo build --release                      # target/release/meno
+export ANTHROPIC_API_KEY=...               # or MENO_PROVIDER=openai, OPENAI_API_KEY,
+                                           #    OPENAI_BASE_URL, MENO_MODEL
+meno learn https://example.com/article # or a file, or "a topic in a sentence"
+meno study                             # placement first, then what is due
+meno status | calibrate | optimise | replay | courses
+meno eval                              # guard suite, no model needed
+meno eval --live --save run.json       # grader agreement with labels (calls the model)
 cargo test --workspace                     # 66 tests, about a minute, no network
 ```
 
 The default model is `claude-opus-5-5` over the Messages API, with server-side
-refusal fallbacks switched on (`ELENCHUS_NO_FALLBACK=1` turns them off).
-`ELENCHUS_MODEL` overrides the model. Any server that speaks OpenAI-style chat
+refusal fallbacks switched on (`MENO_NO_FALLBACK=1` turns them off).
+`MENO_MODEL` overrides the model. Any server that speaks OpenAI-style chat
 completions with strict JSON Schema output also works.
 
 ## 1. Crate layout
 
 ```
 crates/
-  core/   elenchus-core — pure: no I/O, no clock, no model
+  core/   meno-core — pure: no I/O, no clock, no model
     graph.rs        KC DAG, cycle rejection, transitive encompassing weights
     memory.rs       fsrs wrapper: review, retrievability, fractional credit
     evidence.rs     grader evidence -> episode outcome -> FSRS rating
@@ -49,7 +49,7 @@ crates/
     fit.rs          event log -> FSRS items -> compute_parameters, evaluate
     rng.rs          SplitMix64, so replay does not depend on a library's RNG
     sim/            synthetic learners, baselines, Monte Carlo harness
-  cli/    elenchus — the binary
+  cli/    meno — the binary
     store.rs        SQLite: content tables and the append-only event log
     llm/            provider trait, two providers, role schemas, strict-schema normaliser
     roles.rs        the prompts, and retry-with-faults around each call
@@ -111,7 +111,7 @@ Events record observations, never conclusions:
 Ratings, memory states, predicted recall, levels, implicit credit, trust in that
 credit, remediation and placement are all computed by the reducer. An event is
 applied to the in-memory state first and appended only if the engine accepts it.
-`elenchus replay` folds the log twice from `init` and compares the result with
+`meno replay` folds the log twice from `init` and compares the result with
 the `review` rows cached while the sessions ran.
 
 Each closed episode yields a `ReviewRecord`: kc, time, purpose, probe kind,
@@ -356,7 +356,7 @@ the episode has closed or a reveal is due, the source span itself.
 | the wire formats are well-formed | binary run end to end against a local stand-in server | no |
 | the grader agrees with labels | Cohen's kappa, `eval --live` | **yes — not yet run** |
 
-Numbers, from `cargo test -p elenchus-core --test simulation -- --nocapture`:
+Numbers, from `cargo test -p meno-core --test simulation -- --nocapture`:
 
 - **Placement.** Chain of 15 KCs: 5.18 questions on average, 98.2% of KCs
   classified correctly; a fixed quiz of the same length, 92.7%. Random 40-KC
@@ -380,7 +380,7 @@ Numbers, from `cargo test -p elenchus-core --test simulation -- --nocapture`:
   rate scores 0.4118, so unfitted defaults are no better than a constant here.
   Fitting on 5363 reviews takes held-out log loss from 0.4234 to 0.3624 and
   RMSE (bins) from 0.1427 to 0.0702.
-- **Guards**, from `elenchus eval`: scripted graders claim a pass on 8 answers
+- **Guards**, from `meno eval`: scripted graders claim a pass on 8 answers
   that do not deserve one. After verification, none of those backed by invented
   or question-supplied quotes passes. Two do pass, and are declared in the case
   file as the limit of the method: a grader that misjudges while quoting the

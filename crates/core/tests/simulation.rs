@@ -1,12 +1,12 @@
 //! Monte Carlo checks of placement, policy and calibration against synthetic
 //! learners whose true state is known. No LLM is involved.
 
-use elenchus_core::diagnostic::{DiagCfg, Diagnostic};
-use elenchus_core::fit;
-use elenchus_core::metrics::{bootstrap_mean_ci, calibration};
-use elenchus_core::rng::Rng;
-use elenchus_core::sim::{Learner, LearnerCfg, RunResult, StudyCfg, layered, run_blocked, run_engine};
-use elenchus_core::{Edge, Engine, EngineCfg, Kc, KcGraph, Purpose, ReviewRecord};
+use meno_core::diagnostic::{DiagCfg, Diagnostic};
+use meno_core::fit;
+use meno_core::metrics::{bootstrap_mean_ci, calibration};
+use meno_core::rng::Rng;
+use meno_core::sim::{Learner, LearnerCfg, RunResult, StudyCfg, layered, run_blocked, run_engine};
+use meno_core::{Edge, Engine, EngineCfg, Kc, KcGraph, Purpose, ReviewRecord};
 
 fn chain(n: usize) -> KcGraph {
     let edges: Vec<Edge> = (1..n).map(|k| Edge { prereq: k - 1, dependent: k, weight: 0.5 }).collect();

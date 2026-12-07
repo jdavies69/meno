@@ -13,9 +13,9 @@ use crate::llm::schema::{ExEdge, ExKc, ExtractOut, GradeCorrectness, GradeOut};
 use crate::llm::Llm;
 use crate::roles::{self, ProbeCtx};
 use crate::store::{Chunk, KcContent};
-use elenchus_core::evidence::{RatingCfg, Verdict};
-use elenchus_core::metrics::cohens_kappa;
-use elenchus_core::ProbeKind;
+use meno_core::evidence::{RatingCfg, Verdict};
+use meno_core::metrics::cohens_kappa;
+use meno_core::ProbeKind;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -358,7 +358,7 @@ pub fn live(suite: &Suite, llm: &dyn Llm, out: &mut dyn Write, save: Option<&std
     let mut failures = report_graded(out, &rows, &llm.describe())?;
     if let Some(path) = save {
         std::fs::write(path, serde_json::to_string_pretty(&recording)?)?;
-        writeln!(out, "  Raw grader outputs saved to {}. Re-check them offline with: elenchus eval --recorded {}", path.display(), path.display())?;
+        writeln!(out, "  Raw grader outputs saved to {}. Re-check them offline with: meno eval --recorded {}", path.display(), path.display())?;
     }
 
     writeln!(out, "\nLive prober: one question per component and type")?;
@@ -472,7 +472,7 @@ mod tests {
             grader: "scripted".into(),
             outputs: suite.grading.iter().map(|g| (g.id.clone(), g.scripted.clone().unwrap())).collect(),
         };
-        let path = std::env::temp_dir().join(format!("elenchus-recording-{}.json", std::process::id()));
+        let path = std::env::temp_dir().join(format!("meno-recording-{}.json", std::process::id()));
         std::fs::write(&path, serde_json::to_string(&rec).unwrap()).unwrap();
         let mut out = Vec::new();
         let failures = recorded(&suite, &path, &mut out).unwrap();

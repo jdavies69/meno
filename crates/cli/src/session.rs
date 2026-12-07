@@ -5,9 +5,9 @@ use crate::guards;
 use crate::llm::{Llm, LlmError};
 use crate::roles::{self, ProbeCtx};
 use crate::store::{Course, Store};
-use elenchus_core::evidence::Verdict;
-use elenchus_core::state::Mode;
-use elenchus_core::{Action, Attempt, Engine, Event, EventKind, Kc, KcGraph, ProbeKind, Purpose, ReviewRecord, State, Ts};
+use meno_core::evidence::Verdict;
+use meno_core::state::Mode;
+use meno_core::{Action, Attempt, Engine, Event, EventKind, Kc, KcGraph, ProbeKind, Purpose, ReviewRecord, State, Ts};
 use std::io::{BufRead, Write};
 
 type Res<T> = Result<T, Box<dyn std::error::Error>>;
@@ -437,7 +437,7 @@ mod tests {
     use crate::llm::schema::{GradeCorrectness, GradeOut, RubricHit};
     use crate::llm::{Request, Role};
     use crate::store::tests::sample;
-    use elenchus_core::EngineCfg;
+    use meno_core::EngineCfg;
     use serde_json::{Value, json};
     use std::cell::{Cell, RefCell};
     use std::collections::VecDeque;
@@ -662,7 +662,7 @@ mod tests {
 
     #[test]
     fn a_question_that_gives_the_answer_away_is_never_shown() {
-        let rig = Rig::new(EngineCfg { diag: elenchus_core::diagnostic::DiagCfg { enabled: false, ..Default::default() }, ..EngineCfg::default() });
+        let rig = Rig::new(EngineCfg { diag: meno_core::diagnostic::DiagCfg { enabled: false, ..Default::default() }, ..EngineCfg::default() });
         let leak = "Given that water boils at 100 C at sea level, what would you say about a kettle in Lima?";
         let hint = "What does a kettle do in Lima? Hint: think about the coast.";
         let double = "What does a kettle do in Lima? And why?";
@@ -682,7 +682,7 @@ mod tests {
 
     #[test]
     fn a_flattering_grade_does_not_move_the_learner_forward() {
-        let rig = Rig::new(EngineCfg { diag: elenchus_core::diagnostic::DiagCfg { enabled: false, ..Default::default() }, ..EngineCfg::default() });
+        let rig = Rig::new(EngineCfg { diag: meno_core::diagnostic::DiagCfg { enabled: false, ..Default::default() }, ..EngineCfg::default() });
         let (summary, state) = rig.sit(3, |_: &str| "flatter me".to_string());
         assert!(summary.overclaims >= 1);
         // Graded "correct" every time; never once counted as a pass.
@@ -695,7 +695,7 @@ mod tests {
 
     #[test]
     fn not_knowing_leads_to_the_source_and_a_failed_model_call_records_nothing() {
-        let rig = Rig::new(EngineCfg { diag: elenchus_core::diagnostic::DiagCfg { enabled: false, ..Default::default() }, ..EngineCfg::default() });
+        let rig = Rig::new(EngineCfg { diag: meno_core::diagnostic::DiagCfg { enabled: false, ..Default::default() }, ..EngineCfg::default() });
         // First question: give up. The source is shown, and the retest is answered well.
         let mut turn = 0;
         let (_, state) = rig.sit(2, |_: &str| {

@@ -24,9 +24,9 @@ impl Anthropic {
         let key = std::env::var("ANTHROPIC_API_KEY")
             .ok()
             .filter(|k| !k.trim().is_empty())
-            .ok_or_else(|| LlmError::Config("set ANTHROPIC_API_KEY (or ELENCHUS_PROVIDER=openai with OPENAI_API_KEY)".into()))?;
-        let model = std::env::var("ELENCHUS_MODEL").ok().filter(|m| !m.trim().is_empty()).unwrap_or_else(|| DEFAULT_MODEL.into());
-        let fallbacks = std::env::var("ELENCHUS_NO_FALLBACK").is_err();
+            .ok_or_else(|| LlmError::Config("set ANTHROPIC_API_KEY (or MENO_PROVIDER=openai with OPENAI_API_KEY)".into()))?;
+        let model = std::env::var("MENO_MODEL").ok().filter(|m| !m.trim().is_empty()).unwrap_or_else(|| DEFAULT_MODEL.into());
+        let fallbacks = std::env::var("MENO_NO_FALLBACK").is_err();
         let base = std::env::var("ANTHROPIC_BASE_URL").ok().filter(|b| !b.trim().is_empty()).unwrap_or_else(|| DEFAULT_BASE.into());
         let url = format!("{}/v1/messages", base.trim_end_matches('/'));
         let agent: ureq::Agent = ureq::Agent::config_builder()

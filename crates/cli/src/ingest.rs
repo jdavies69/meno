@@ -35,7 +35,7 @@ type Res<T> = Result<T, Box<dyn std::error::Error>>;
 /// Fetch a page and reduce it to its article text.
 pub fn fetch(url: &str) -> Res<(String, String)> {
     let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(30))).build().into();
-    let mut resp = agent.get(url).header("user-agent", concat!("elenchus/", env!("CARGO_PKG_VERSION"))).call()?;
+    let mut resp = agent.get(url).header("user-agent", concat!("meno/", env!("CARGO_PKG_VERSION"))).call()?;
     let mut html = String::new();
     resp.body_mut().as_reader().take(MAX_FETCH_BYTES).read_to_string(&mut html)?;
     readable(&html, url)

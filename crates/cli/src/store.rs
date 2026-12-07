@@ -1,7 +1,7 @@
 //! SQLite. Course content is written once; learner history is an append-only
 //! event log, and everything else about the learner is derived from it.
 
-use elenchus_core::{Edge, EngineCfg, Event, ReviewRecord, Ts};
+use meno_core::{Edge, EngineCfg, Event, ReviewRecord, Ts};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -338,7 +338,7 @@ impl Store {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use elenchus_core::{Attempt, Correctness, EventKind, Evidence, ProbeKind};
+    use meno_core::{Attempt, Correctness, EventKind, Evidence, ProbeKind};
 
     pub fn sample() -> CourseContent {
         let text = "Water boils at 100 C at sea level. At altitude it boils at a lower temperature.";

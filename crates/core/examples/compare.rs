@@ -1,8 +1,8 @@
 //! Exploratory: print policy comparison numbers.
-use elenchus_core::diagnostic::DiagCfg;
-use elenchus_core::rng::Rng;
-use elenchus_core::sim::*;
-use elenchus_core::{Engine, EngineCfg, KcGraph};
+use meno_core::diagnostic::DiagCfg;
+use meno_core::rng::Rng;
+use meno_core::sim::*;
+use meno_core::{Engine, EngineCfg, KcGraph};
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();

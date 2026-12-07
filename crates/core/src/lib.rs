@@ -1,4 +1,4 @@
-//! The deterministic core of elenchus: no I/O, no clock, no LLM.
+//! The deterministic core of meno: no I/O, no clock, no LLM.
 
 // Several parallel arrays are indexed by KC; an index reads better than a zip.
 #![allow(clippy::needless_range_loop)]

@@ -1,4 +1,4 @@
-//! elenchus: a local learning engine. See DESIGN.md.
+//! meno: a local learning engine. See DESIGN.md.
 
 mod eval;
 mod guards;
@@ -8,8 +8,8 @@ mod roles;
 mod session;
 mod store;
 
-use elenchus_core::metrics::calibration;
-use elenchus_core::{Event, EventKind, Purpose, ReviewRecord, Ts, fit};
+use meno_core::metrics::calibration;
+use meno_core::{Event, EventKind, Purpose, ReviewRecord, Ts, fit};
 use std::io::Write;
 use std::path::PathBuf;
 use store::{CourseContent, Store};
@@ -17,21 +17,21 @@ use store::{CourseContent, Store};
 type Res<T> = Result<T, Box<dyn std::error::Error>>;
 
 const USAGE: &str = "\
-elenchus: spaced repetition with Socratic questions, from any source
+meno: spaced repetition with Socratic questions, from any source
 
-  elenchus learn <url | file | \"a topic in a sentence\">   build a course
-  elenchus study [--max N]                                  answer what is due
-  elenchus status                                           skill map
-  elenchus courses                                          list courses
-  elenchus calibrate                                        log loss and RMSE (bins) of predicted recall
-  elenchus optimise                                         fit FSRS parameters to your own reviews
-  elenchus replay                                           verify state is reproducible from the event log
-  elenchus eval [--live [--save FILE] | --recorded FILE] [--cases FILE]
-                                                            guard suite; grader agreement with labels
+  meno learn <url | file | \"a topic in a sentence\">   build a course
+  meno study [--max N]                                  answer what is due
+  meno status                                           skill map
+  meno courses                                          list courses
+  meno calibrate                                        log loss and RMSE (bins) of predicted recall
+  meno optimise                                         fit FSRS parameters to your own reviews
+  meno replay                                           verify state is reproducible from the event log
+  meno eval [--live [--save FILE] | --recorded FILE] [--cases FILE]
+                                                        guard suite; grader agreement with labels
 
-Options: --course N (default: the newest), --db PATH (default: $ELENCHUS_DB or ~/.local/share/elenchus/elenchus.db)
-Model:   ANTHROPIC_API_KEY, or ELENCHUS_PROVIDER=openai with OPENAI_API_KEY, OPENAI_BASE_URL and ELENCHUS_MODEL.
-         ELENCHUS_MODEL overrides the default model.";
+Options: --course N (default: the newest), --db PATH (default: $MENO_DB or ~/.local/share/meno/meno.db)
+Model:   ANTHROPIC_API_KEY, or MENO_PROVIDER=openai with OPENAI_API_KEY, OPENAI_BASE_URL and MENO_MODEL.
+         MENO_MODEL overrides the default model.";
 
 fn now() -> Ts {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as Ts)
@@ -81,7 +81,7 @@ fn db_path(args: &Args) -> PathBuf {
     if let Some(p) = args.value("--db") {
         return PathBuf::from(p);
     }
-    if let Some(p) = std::env::var_os("ELENCHUS_DB").filter(|p| !p.is_empty()) {
+    if let Some(p) = std::env::var_os("MENO_DB").filter(|p| !p.is_empty()) {
         return PathBuf::from(p);
     }
     let base = std::env::var_os("XDG_DATA_HOME")
@@ -89,13 +89,13 @@ fn db_path(args: &Args) -> PathBuf {
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
         .unwrap_or_else(|| PathBuf::from("."));
-    base.join("elenchus").join("elenchus.db")
+    base.join("meno").join("meno.db")
 }
 
 fn open_course(store: &Store, args: &Args) -> Res<store::Course> {
     let id = match args.number::<i64>("--course")? {
         Some(id) => id,
-        None => store.latest_course()?.ok_or("there are no courses yet. Build one with: elenchus learn <url | file | topic>")?,
+        None => store.latest_course()?.ok_or("there are no courses yet. Build one with: meno learn <url | file | topic>")?,
     };
     store.load_course(id)
 }
@@ -140,7 +140,7 @@ fn learn(store: &mut Store, arg: &str) -> Res<()> {
         content.kcs.iter().map(|k| k.misconceptions.len()).sum::<usize>()
     );
     println!("  Every component and rubric point was found word for word in the source.");
-    println!("Start with: elenchus study");
+    println!("Start with: meno study");
     Ok(())
 }
 
@@ -262,7 +262,7 @@ fn run_eval(args: &Args) -> Res<bool> {
         let llm = llm::from_env()?;
         failures.extend(eval::live(&suite, llm.as_ref(), &mut out, args.value("--save").map(std::path::Path::new))?);
     } else {
-        writeln!(out, "Grader agreement (Cohen's kappa against the labels) needs a model: elenchus eval --live --save run.json")?;
+        writeln!(out, "Grader agreement (Cohen's kappa against the labels) needs a model: meno eval --live --save run.json")?;
         writeln!(out, "That makes about {} grader calls and {} prober calls.", suite.grading.len(), suite.kcs.len() * 4)?;
     }
     if failures.is_empty() {
@@ -300,7 +300,7 @@ fn run() -> Res<bool> {
         "courses" => {
             let courses = store.courses()?;
             if courses.is_empty() {
-                println!("No courses yet. Build one with: elenchus learn <url | file | topic>");
+                println!("No courses yet. Build one with: meno learn <url | file | topic>");
             }
             for (id, title, origin) in courses {
                 println!("{id:4}  {title}  ({origin})");
@@ -319,7 +319,7 @@ fn main() {
         Ok(true) => {}
         Ok(false) => std::process::exit(1),
         Err(e) => {
-            eprintln!("elenchus: {e}");
+            eprintln!("meno: {e}");
             std::process::exit(2);
         }
     }

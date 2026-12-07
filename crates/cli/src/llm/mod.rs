@@ -66,13 +66,13 @@ pub trait Llm {
 /// Pick a provider from the environment.
 pub fn from_env() -> Result<Box<dyn Llm>, LlmError> {
     let var = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
-    let provider = var("ELENCHUS_PROVIDER").unwrap_or_else(|| {
+    let provider = var("MENO_PROVIDER").unwrap_or_else(|| {
         if var("ANTHROPIC_API_KEY").is_some() || var("OPENAI_API_KEY").is_none() { "anthropic".into() } else { "openai".into() }
     });
     match provider.as_str() {
         "anthropic" => Ok(Box::new(anthropic::Anthropic::from_env()?)),
         "openai" => Ok(Box::new(openai::OpenAiCompatible::from_env()?)),
-        other => Err(LlmError::Config(format!("ELENCHUS_PROVIDER is '{other}'; expected 'anthropic' or 'openai'"))),
+        other => Err(LlmError::Config(format!("MENO_PROVIDER is '{other}'; expected 'anthropic' or 'openai'"))),
     }
 }
 

@@ -1,11 +1,11 @@
 //! Rules the state machine must never break, checked on directed cases and on
 //! thousands of simulated event streams.
 
-use elenchus_core::diagnostic::DiagCfg;
-use elenchus_core::rng::Rng;
-use elenchus_core::sim::{Learner, LearnerCfg, StudyCfg, layered, run_engine};
-use elenchus_core::state::Mode;
-use elenchus_core::{
+use meno_core::diagnostic::DiagCfg;
+use meno_core::rng::Rng;
+use meno_core::sim::{Learner, LearnerCfg, StudyCfg, layered, run_engine};
+use meno_core::state::Mode;
+use meno_core::{
     Action, Attempt, Correctness, Edge, Engine, EngineCfg, Event, EventKind, Evidence, Kc, KcGraph, ProbeKind,
     Purpose, Rating, State, Ts,
 };

@@ -6,7 +6,7 @@ use crate::guards::{self, Extraction, Graded};
 use crate::llm::schema::{self, ExtractOut, GradeOut, PrimerOut, ProbeOut};
 use crate::llm::{Llm, LlmError, Request, Role};
 use crate::store::{Chunk, KcContent};
-use elenchus_core::ProbeKind;
+use meno_core::ProbeKind;
 use serde::de::DeserializeOwned;
 use std::fmt::Write as _;
 

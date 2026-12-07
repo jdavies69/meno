@@ -1,11 +1,11 @@
 [package]
-name = "elenchus"
+name = "meno"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-elenchus-core = { path = "../core" }
+meno-core = { path = "../core" }
 dom_smoothie = "0.20"
 rusqlite = { version = "0.43", features = ["bundled"] }
 schemars = "1.2"
