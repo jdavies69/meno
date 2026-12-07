@@ -1,0 +1,13 @@
+[package]
+name = "elenchus-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+fsrs = "7.0.0"
+petgraph = { version = "0.8", default-features = false, features = ["std"] }
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
