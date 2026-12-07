@@ -50,12 +50,7 @@ impl Engine {
                 Awaiting::Answer => {}
             }
         }
-        let open = |kc: Kc, purpose: Purpose| Action::Probe {
-            kc,
-            probe: pick_kind(&state.kcs[kc], !self.graph.parents(kc).is_empty()),
-            depth: 0,
-            purpose,
-        };
+        let open = |kc: Kc, purpose: Purpose| self.open(state, kc, purpose);
 
         if state.mode == Mode::Placement
             && let Some(kc) = state.diag.as_ref().and_then(|d| d.next_question(&self.cfg.diag)) {
@@ -96,9 +91,7 @@ impl Engine {
         // New material, prerequisites first.
         let fresh = self.graph.topo().iter().copied().find(|&k| state.kcs[k].mem.is_none() && self.ready(state, k));
 
-        let introduce = |f: Kc| {
-            if self.believed_unknown(state, f) { Action::Tell { kc: f } } else { open(f, Purpose::Introduce) }
-        };
+        let introduce = |f: Kc| self.introduce(state, f);
         match (review, fresh) {
             (Some(_), Some(f)) if due_count <= self.cfg.new_gate && !state.last_was_intro => introduce(f),
             (Some(k), _) => open(k, Purpose::Review),
@@ -116,6 +109,35 @@ impl Engine {
                     .min();
                 Action::Idle { until: gap.or(next_due) }
             }
+        }
+    }
+
+    /// The first question of a new episode on `kc`.
+    fn open(&self, state: &State, kc: Kc, purpose: Purpose) -> Action {
+        Action::Probe { kc, probe: pick_kind(&state.kcs[kc], !self.graph.parents(kc).is_empty()), depth: 0, purpose }
+    }
+
+    /// First exposure: from the source if placement found the learner does
+    /// not have it, otherwise with a question.
+    fn introduce(&self, state: &State, kc: Kc) -> Action {
+        if self.believed_unknown(state, kc) { Action::Tell { kc } } else { self.open(state, kc, Purpose::Introduce) }
+    }
+
+    /// The learner asked for `kc` now, out of turn. A learned KC is reviewed
+    /// early, which FSRS accounts for through the elapsed time. An unlearned
+    /// one is introduced only if its prerequisites are in place, and nothing
+    /// is asked out of turn while placement is still measuring.
+    pub fn practise(&self, state: &State, kc: Kc) -> Result<Action, &'static str> {
+        let st = state.kcs.get(kc).ok_or("that component is not in the course")?;
+        if state.mode == Mode::Placement {
+            return Err("placement is still running; finish or skip it first");
+        }
+        if st.mem.is_some() {
+            Ok(self.open(state, kc, Purpose::Review))
+        } else if self.ready(state, kc) {
+            Ok(self.introduce(state, kc))
+        } else {
+            Err("its prerequisites come first")
         }
     }
 

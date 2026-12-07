@@ -30,7 +30,7 @@ impl Source {
     }
 }
 
-type Res<T> = Result<T, Box<dyn std::error::Error>>;
+use crate::Res;
 
 /// Fetch a page and reduce it to its article text.
 pub fn fetch(url: &str) -> Res<(String, String)> {

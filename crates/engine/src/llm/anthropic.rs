@@ -21,20 +21,23 @@ pub struct Anthropic {
 
 impl Anthropic {
     pub fn from_env() -> Result<Self, LlmError> {
-        let key = std::env::var("ANTHROPIC_API_KEY")
-            .ok()
-            .filter(|k| !k.trim().is_empty())
-            .ok_or_else(|| LlmError::Config("set ANTHROPIC_API_KEY (or MENO_PROVIDER=openai with OPENAI_API_KEY)".into()))?;
-        let model = std::env::var("MENO_MODEL").ok().filter(|m| !m.trim().is_empty()).unwrap_or_else(|| DEFAULT_MODEL.into());
+        let var = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
+        let key = var("ANTHROPIC_API_KEY")
+            .ok_or_else(|| LlmError::Config("set ANTHROPIC_API_KEY, or see `meno --help` for OpenAI settings. To try Meno without a key, run `meno demo`.".into()))?;
         let fallbacks = std::env::var("MENO_NO_FALLBACK").is_err();
-        let base = std::env::var("ANTHROPIC_BASE_URL").ok().filter(|b| !b.trim().is_empty()).unwrap_or_else(|| DEFAULT_BASE.into());
-        let url = format!("{}/v1/messages", base.trim_end_matches('/'));
+        Ok(Self::new(&key, var("MENO_MODEL").as_deref(), fallbacks, var("ANTHROPIC_BASE_URL").as_deref()))
+    }
+
+    /// `model` and `base` fall back to the defaults when absent or blank.
+    pub fn new(key: &str, model: Option<&str>, fallbacks: bool, base: Option<&str>) -> Self {
+        let pick = |v: Option<&str>, default: &str| v.map(str::trim).filter(|v| !v.is_empty()).unwrap_or(default).to_string();
+        let url = format!("{}/v1/messages", pick(base, DEFAULT_BASE).trim_end_matches('/'));
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(600)))
             .http_status_as_error(false)
             .build()
             .into();
-        Ok(Self { url, key, model, fallbacks, agent })
+        Self { url, key: key.trim().to_string(), model: pick(model, DEFAULT_MODEL), fallbacks, agent }
     }
 
     /// Reading a long source and building a graph is the one hard job; the

@@ -5,6 +5,8 @@ use super::{Llm, LlmError, Request, error_text};
 use serde_json::{Value, json};
 use std::time::Duration;
 
+const DEFAULT_BASE: &str = "https://api.openai.com/v1";
+
 pub struct OpenAiCompatible {
     base: String,
     key: Option<String>,
@@ -15,15 +17,21 @@ pub struct OpenAiCompatible {
 impl OpenAiCompatible {
     pub fn from_env() -> Result<Self, LlmError> {
         let var = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
-        let base = var("OPENAI_BASE_URL").unwrap_or_else(|| "https://api.openai.com/v1".into());
-        let model = var("MENO_MODEL")
+        Self::new(var("OPENAI_BASE_URL").as_deref(), var("OPENAI_API_KEY").as_deref(), var("MENO_MODEL").as_deref())
+    }
+
+    /// `base` falls back to OpenAI's own endpoint; a local server may need no key.
+    pub fn new(base: Option<&str>, key: Option<&str>, model: Option<&str>) -> Result<Self, LlmError> {
+        let given = |v: Option<&str>| v.map(str::trim).filter(|v| !v.is_empty()).map(str::to_string);
+        let base = given(base).unwrap_or_else(|| DEFAULT_BASE.into());
+        let model = given(model)
             .ok_or_else(|| LlmError::Config("set MENO_MODEL to the model name your OpenAI-compatible server expects".into()))?;
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(600)))
             .http_status_as_error(false)
             .build()
             .into();
-        Ok(Self { base: base.trim_end_matches('/').to_string(), key: var("OPENAI_API_KEY"), model, agent })
+        Ok(Self { base: base.trim_end_matches('/').to_string(), key: given(key), model, agent })
     }
 
     fn body(&self, req: &Request) -> Value {

@@ -1,26 +1,26 @@
 //! meno: a local learning engine. See DESIGN.md.
 
+mod demo;
 mod eval;
-mod guards;
-mod ingest;
-mod llm;
-mod roles;
 mod session;
-mod store;
 
-use meno_core::metrics::calibration;
-use meno_core::{Event, EventKind, Purpose, ReviewRecord, Ts, fit};
+use meno_engine::course::{self, Progress};
+use meno_engine::reports::{self, Optimised};
+use meno_engine::store::{self, Store};
+use meno_engine::{Res, ingest, llm, now};
 use std::io::Write;
 use std::path::PathBuf;
-use store::{CourseContent, Store};
-
-type Res<T> = Result<T, Box<dyn std::error::Error>>;
 
 const USAGE: &str = "\
-meno: spaced repetition with Socratic questions, from any source
+Meno turns articles, notes, and topics into questions and schedules reviews.
 
-  meno learn <url | file | \"a topic in a sentence\">   build a course
-  meno study [--max N]                                  answer what is due
+Get started
+  meno demo                                             try a sample offline, with no API key
+  meno start <url | file | \"topic\"> [--max N]          build a course and start studying
+  meno study [--max N]                                  continue with what is due
+
+More commands
+  meno learn <url | file | \"topic\">                    build a course for later
   meno status                                           skill map
   meno courses                                          list courses
   meno calibrate                                        log loss and RMSE (bins) of predicted recall
@@ -30,12 +30,9 @@ meno: spaced repetition with Socratic questions, from any source
                                                         guard suite; grader agreement with labels
 
 Options: --course N (default: the newest), --db PATH (default: $MENO_DB or ~/.local/share/meno/meno.db)
-Model:   ANTHROPIC_API_KEY, or MENO_PROVIDER=openai with OPENAI_API_KEY, OPENAI_BASE_URL and MENO_MODEL.
-         MENO_MODEL overrides the default model.";
-
-fn now() -> Ts {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as Ts)
-}
+Model:   Set ANTHROPIC_API_KEY, or set MENO_PROVIDER=openai, OPENAI_API_KEY and MENO_MODEL.
+         For an OpenAI-compatible server, set OPENAI_BASE_URL to its API base URL.
+         MENO_MODEL can also override the default Anthropic model.";
 
 struct Args {
     positional: Vec<String>,
@@ -44,7 +41,7 @@ struct Args {
 
 impl Args {
     const WITH_VALUE: [&'static str; 6] = ["--db", "--course", "--max", "--save", "--recorded", "--cases"];
-    const BARE: [&'static str; 1] = ["--live"];
+    const BARE: [&'static str; 3] = ["--live", "--help", "-h"];
 
     fn parse(raw: impl Iterator<Item = String>) -> Result<Args, String> {
         let mut args = Args { positional: Vec::new(), flags: Default::default() };
@@ -78,55 +75,30 @@ impl Args {
 }
 
 fn db_path(args: &Args) -> PathBuf {
-    if let Some(p) = args.value("--db") {
-        return PathBuf::from(p);
-    }
-    if let Some(p) = std::env::var_os("MENO_DB").filter(|p| !p.is_empty()) {
-        return PathBuf::from(p);
-    }
-    let base = std::env::var_os("XDG_DATA_HOME")
-        .filter(|p| !p.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
-        .unwrap_or_else(|| PathBuf::from("."));
-    base.join("meno").join("meno.db")
+    args.value("--db").map_or_else(meno_engine::default_db_path, PathBuf::from)
 }
 
 fn open_course(store: &Store, args: &Args) -> Res<store::Course> {
     let id = match args.number::<i64>("--course")? {
         Some(id) => id,
-        None => store.latest_course()?.ok_or("there are no courses yet. Build one with: meno learn <url | file | topic>")?,
+        None => store.latest_course()?.ok_or("no courses yet. Try `meno demo` or create one with `meno start \"how rainbows form\"`.")?,
     };
     store.load_course(id)
 }
 
-fn learn(store: &mut Store, arg: &str) -> Res<()> {
-    let llm = llm::from_env()?;
-    let (title_hint, text, origin, provenance) = match ingest::Source::detect(arg) {
-        ingest::Source::Url(url) => {
-            println!("Fetching {url}");
-            let (title, text) = ingest::fetch(&url)?;
-            (title, text, url, "source")
-        }
-        ingest::Source::File(path) => {
-            let text = std::fs::read_to_string(&path)?;
-            (String::new(), text, path, "source")
-        }
-        ingest::Source::Topic(topic) => {
-            println!("No source given, so {} will write one. It will be stored and marked as model-written:", llm.describe());
+fn learn(store: &mut Store, llm: &dyn llm::Llm, arg: &str) -> Res<i64> {
+    let content = course::build(llm, &ingest::Source::detect(arg), &mut |p| match p {
+        Progress::Fetching { url } => println!("Fetching {url}"),
+        Progress::Reading { .. } | Progress::Verified { .. } => {}
+        Progress::WritingSource { model } => {
+            println!("No source given, so {model} will write one. It will be stored and marked as model-written:");
             println!("questions are graded against that text, and it is only as reliable as the model.");
-            let p = roles::primer(llm.as_ref(), &topic)?;
-            (p.title, p.text, topic, "model_generated")
         }
-    };
-    let text = ingest::clean(&text);
-    ingest::check_size(&text)?;
-    let chunks = ingest::chunk(&text);
-    println!("{} characters in {} chunks. Extracting knowledge components with {} (this can take a few minutes)", text.chars().count(), chunks.len(), llm.describe());
-    let x = roles::extract(llm.as_ref(), &chunks)?;
-    let title = [x.title.as_str(), title_hint.as_str(), "Untitled course"].into_iter().find(|t| !t.trim().is_empty()).unwrap().to_string();
-    let content = CourseContent { title, origin, provenance: provenance.to_string(), chunks, kcs: x.kcs, edges: x.edges };
-    let id = store.create_course(&content, &Default::default(), &[], now())?;
+        Progress::Chunked { chars, chunks } => println!("{chars} characters in {chunks} chunks."),
+        Progress::Extracting { attempt: 1, model, .. } => println!("Extracting knowledge components with {model} (this can take a few minutes)"),
+        Progress::Extracting { attempt, of, rejected, .. } => println!("  Attempt {attempt} of {of}: the last one had {rejected} faults against the source."),
+    })?;
+    let id = course::save(store, &content, now())?;
 
     let count = |kind: &str| content.kcs.iter().filter(|k| k.kind == kind).count();
     println!("\nCourse {id}: {}", content.title);
@@ -140,25 +112,21 @@ fn learn(store: &mut Store, arg: &str) -> Res<()> {
         content.kcs.iter().map(|k| k.misconceptions.len()).sum::<usize>()
     );
     println!("  Every component and rubric point was found word for word in the source.");
-    println!("Start with: meno study");
-    Ok(())
+    Ok(id)
 }
 
-fn study(store: &Store, args: &Args) -> Res<()> {
-    let course = open_course(store, args)?;
-    let llm = llm::from_env()?;
-    let limit = args.number::<usize>("--max")?;
+fn study(store: &Store, course: &store::Course, llm: &dyn llm::Llm, limit: Option<usize>) -> Res<()> {
     let wait = |ms: i64| std::thread::sleep(std::time::Duration::from_millis(ms.max(0) as u64));
-    let mut session = session::Session::open(store, &course, llm.as_ref(), Box::new(now), Box::new(wait))?;
+    let mut session = session::Session::open(store, course, llm, Box::new(now), Box::new(wait))?;
     println!("{} — {} components. Model: {}", course.content.title, course.content.kcs.len(), llm.describe());
     if course.content.provenance == "model_generated" {
         println!("Note: this course's source text was written by a model, not supplied by you.");
     }
-    println!("Answer in your own words. \"idk\" if you don't know. :map for progress, :q to stop, :help for more.");
+    println!("Answer in your own words, or type idk to pass. Use :map for progress, :q to stop, or :help for more.");
     let stdin = std::io::stdin();
     let mut out = std::io::stdout();
     session.run(&mut stdin.lock(), &mut out, limit)?;
-    let s = &session.summary;
+    let s = &session.ctl.summary;
     println!("\n{} questions, {} episodes closed.", s.questions, s.episodes);
     if s.fallback_probes + s.rejected_probes + s.overclaims > 0 {
         println!(
@@ -171,29 +139,18 @@ fn study(store: &Store, args: &Args) -> Res<()> {
 
 fn status(store: &Store, args: &Args) -> Res<()> {
     let course = open_course(store, args)?;
-    let (engine, state, records) = session::replay(store, &course)?;
+    let (engine, state, records) = meno_engine::controller::replay(store, &course)?;
     println!("Course {}: {} ({}, {})", course.id, course.content.title, course.content.origin, course.content.provenance);
     session::map(&engine, &state, &course, now(), &mut std::io::stdout())?;
     println!("{} episodes in the log.", records.len());
     Ok(())
 }
 
-/// Reviews the memory model made a prediction for.
-fn predictions(records: &[ReviewRecord]) -> Vec<(f64, bool)> {
-    records.iter().filter(|r| r.purpose != Purpose::Placement).filter_map(|r| r.predicted_r.map(|p| (p, r.recalled))).collect()
-}
-
-/// Reviews that changed a memory state, which is what FSRS is fitted to.
-fn fsrs_history(records: &[ReviewRecord]) -> Vec<ReviewRecord> {
-    records.iter().filter(|r| r.purpose != Purpose::Placement || r.recalled).cloned().collect()
-}
-
 fn calibrate(store: &Store, args: &Args) -> Res<()> {
     let course = open_course(store, args)?;
-    let (_, state, records) = session::replay(store, &course)?;
-    let pairs = predictions(&records);
-    println!("Course {}: {} episodes in the log, {} with a prediction to score.", course.id, records.len(), pairs.len());
-    let Some(c) = calibration(&pairs, 10) else {
+    let report = reports::calibrate(store, &course)?;
+    println!("Course {}: {} episodes in the log, {} with a prediction to score.", course.id, report.episodes, report.scored);
+    let Some(c) = report.calibration else {
         println!("Nothing to score yet: a prediction exists only from the second review of a component onward.");
         return Ok(());
     };
@@ -208,10 +165,8 @@ fn calibrate(store: &Store, args: &Args) -> Res<()> {
     if c.n < 200 {
         println!("  With {} predictions these figures are rough; they settle at a few hundred.", c.n);
     }
-    let (items, _) = fit::training_items(&fsrs_history(&records));
-    if !items.is_empty() {
-        let e = fit::evaluate(state.model.params(), &items)?;
-        println!("\nFSRS's own evaluation of the current parameters over the explicit review history ({} items):", items.len());
+    if let Some((items, e)) = report.fsrs {
+        println!("\nFSRS's own evaluation of the current parameters over the explicit review history ({items} items):");
         println!("  log loss {:.4}, RMSE (bins) {:.4}", e.log_loss, e.rmse_bins);
     }
     Ok(())
@@ -219,30 +174,25 @@ fn calibrate(store: &Store, args: &Args) -> Res<()> {
 
 fn optimise(store: &Store, args: &Args) -> Res<()> {
     let course = open_course(store, args)?;
-    let (engine, mut state, records) = session::replay(store, &course)?;
-    let (items, ids) = fit::training_items(&fsrs_history(&records));
-    if items.len() < 400 {
-        println!("{} review items so far. Fitting needs about 400 to beat the defaults reliably; nothing was changed.", items.len());
-        return Ok(());
+    match reports::optimise(store, &course, now())? {
+        Optimised::TooFew { items } => {
+            println!("{items} review items so far. Fitting needs about {} to beat the defaults reliably; nothing was changed.", reports::MIN_FIT_ITEMS);
+        }
+        Optimised::NoBetter { before, after, .. } => {
+            println!("log loss {:.4} -> {:.4}, RMSE (bins) {:.4} -> {:.4} (on the reviews used for fitting)", before.log_loss, after.log_loss, before.rmse_bins, after.rmse_bins);
+            println!("The fitted parameters are no better; nothing was changed.");
+        }
+        Optimised::Applied { before, after, .. } => {
+            println!("log loss {:.4} -> {:.4}, RMSE (bins) {:.4} -> {:.4} (on the reviews used for fitting)", before.log_loss, after.log_loss, before.rmse_bins, after.rmse_bins);
+            println!("Parameters recorded in the event log. They apply to every review from here on.");
+        }
     }
-    let before = fit::evaluate(state.model.params(), &items)?;
-    let params = fit::optimise(items.clone(), ids)?;
-    let after = fit::evaluate(&params, &items)?;
-    println!("log loss {:.4} -> {:.4}, RMSE (bins) {:.4} -> {:.4} (on the reviews used for fitting)", before.log_loss, after.log_loss, before.rmse_bins, after.rmse_bins);
-    if after.log_loss >= before.log_loss {
-        println!("The fitted parameters are no better; nothing was changed.");
-        return Ok(());
-    }
-    let ev = Event { ts: now(), kind: EventKind::ParamsSet { params } };
-    engine.apply(&mut state, &ev)?;
-    store.append(course.id, &ev)?;
-    println!("Parameters recorded in the event log. They apply to every review from here on.");
     Ok(())
 }
 
 fn replay(store: &Store, args: &Args) -> Res<()> {
     let course = open_course(store, args)?;
-    let v = session::verify(store, &course)?;
+    let v = reports::verify(store, &course)?;
     println!("Course {}: {} events replayed twice to identical state; {} reviews match the cache row for row.", course.id, v.events, v.reviews);
     Ok(())
 }
@@ -278,37 +228,56 @@ fn run_eval(args: &Args) -> Res<bool> {
 
 fn run() -> Res<bool> {
     let args = Args::parse(std::env::args().skip(1))?;
-    let Some(command) = args.positional.first().map(String::as_str) else {
-        println!("{USAGE}");
-        return Ok(true);
-    };
-    if command == "eval" {
-        return run_eval(&args);
-    }
-    if matches!(command, "help" | "-h") {
+    let command = args.positional.first().map_or("help", String::as_str);
+    if command == "help" || args.has("--help") || args.has("-h") {
         println!("{USAGE}");
         return Ok(true);
     }
-    let mut store = Store::open(&db_path(&args))?;
+    let path = db_path(&args);
     match command {
-        "learn" => {
-            let what = args.positional.get(1..).filter(|r| !r.is_empty()).ok_or("learn needs a URL, a file, or a topic")?.join(" ");
-            learn(&mut store, &what)?;
+        "eval" => return run_eval(&args),
+        "demo" => demo::run(&mut std::io::stdin().lock(), &mut std::io::stdout().lock())?,
+        "learn" | "start" => {
+            let what = args.positional[1..].join(" ");
+            if what.trim().is_empty() {
+                return Err(format!("{command} needs a URL, a text file, or a topic. Try `meno {command} \"how rainbows form\"`.").into());
+            }
+            if command == "start" && args.has("--course") {
+                return Err(format!("{command} creates a new course. To open an existing one, use `meno study --course ID`.").into());
+            }
+            let limit = if command == "start" { args.number::<usize>("--max")? } else { None };
+            let llm = llm::from_env()?;
+            let mut store = Store::open(&path)?;
+            let id = learn(&mut store, llm.as_ref(), &what)?;
+            if args.has("--db") {
+                println!("Continue with `meno study --course {id}` and the same `--db` option.");
+            } else {
+                println!("Continue with `meno study --course {id}`.");
+            }
+            if command == "start" {
+                study(&store, &store.load_course(id)?, llm.as_ref(), limit)?;
+            }
         }
-        "study" => study(&store, &args)?,
-        "status" => status(&store, &args)?,
+        "study" => {
+            let limit = args.number::<usize>("--max")?;
+            let store = Store::open(&path)?;
+            let course = open_course(&store, &args)?;
+            study(&store, &course, llm::from_env()?.as_ref(), limit)?;
+        }
+        "status" => status(&Store::open(&path)?, &args)?,
         "courses" => {
+            let store = Store::open(&path)?;
             let courses = store.courses()?;
             if courses.is_empty() {
-                println!("No courses yet. Build one with: meno learn <url | file | topic>");
+                println!("No courses yet. Try `meno demo` or create one with `meno start \"how rainbows form\"`.");
             }
             for (id, title, origin) in courses {
                 println!("{id:4}  {title}  ({origin})");
             }
         }
-        "calibrate" => calibrate(&store, &args)?,
-        "optimise" | "optimize" => optimise(&store, &args)?,
-        "replay" => replay(&store, &args)?,
+        "calibrate" => calibrate(&Store::open(&path)?, &args)?,
+        "optimise" | "optimize" => optimise(&Store::open(&path)?, &args)?,
+        "replay" => replay(&Store::open(&path)?, &args)?,
         other => return Err(format!("unknown command '{other}'\n\n{USAGE}").into()),
     }
     Ok(true)

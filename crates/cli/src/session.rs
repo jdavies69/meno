@@ -1,44 +1,13 @@
-//! The terminal loop. It owns no decisions: the engine says what to do, the
-//! roles produce and judge text, and every state change is an appended event.
+//! The terminal loop. It owns no decisions and no session logic: the shared
+//! controller says what happens next, and this prints it and reads the reply.
 
-use crate::guards;
-use crate::llm::{Llm, LlmError};
-use crate::roles::{self, ProbeCtx};
-use crate::store::{Course, Store};
 use meno_core::evidence::Verdict;
-use meno_core::state::Mode;
-use meno_core::{Action, Attempt, Engine, Event, EventKind, Kc, KcGraph, ProbeKind, Purpose, ReviewRecord, State, Ts};
+use meno_core::{Engine, Kc, ProbeKind, Purpose, State, Ts};
+use meno_engine::controller::{Closed, Controller, Cx, SHORT_WAIT_MS, Step, StudyError};
+use meno_engine::llm::Llm;
+use meno_engine::store::{Course, Store};
+use meno_engine::{Res, guards, human};
 use std::io::{BufRead, Write};
-
-type Res<T> = Result<T, Box<dyn std::error::Error>>;
-
-/// A review due this soon is waited for instead of ending the sitting.
-const SHORT_WAIT_MS: i64 = 10 * 60_000;
-
-pub fn engine_for(course: &Course) -> Res<Engine> {
-    let graph = KcGraph::new(course.content.kcs.len(), &course.content.edges).map_err(|e| format!("stored course graph is invalid: {e}"))?;
-    Ok(Engine::new(graph, course.cfg.clone()))
-}
-
-/// Rebuild learner state from the log.
-pub fn replay(store: &Store, course: &Course) -> Res<(Engine, State, Vec<ReviewRecord>)> {
-    let engine = engine_for(course)?;
-    let events: Vec<Event> = store.events(course.id)?.into_iter().map(|e| e.1).collect();
-    let (state, records) = engine.replay(&course.params, &events)?;
-    Ok((engine, state, records))
-}
-
-#[derive(Debug, Default, PartialEq)]
-pub struct Summary {
-    pub questions: usize,
-    pub episodes: usize,
-    /// Questions where the model's attempts were all rejected and a template was used.
-    pub fallback_probes: usize,
-    /// Model questions rejected by the checks before one passed.
-    pub rejected_probes: usize,
-    /// Grades cut down because the grader claimed more than it could quote.
-    pub overclaims: usize,
-}
 
 pub struct Session<'a> {
     store: &'a Store,
@@ -47,11 +16,15 @@ pub struct Session<'a> {
     clock: Box<dyn FnMut() -> Ts + 'a>,
     /// Let this many milliseconds pass.
     pause: Box<dyn FnMut(i64) + 'a>,
-    pub engine: Engine,
-    pub state: State,
-    /// Rubric points the last answer on a KC showed, for narrowing.
-    last_hits: Option<(Kc, Vec<usize>)>,
-    pub summary: Summary,
+    pub ctl: Controller,
+}
+
+/// What a controller step needs, borrowed field by field so the controller
+/// itself stays free to be borrowed alongside.
+macro_rules! cx {
+    ($s:ident) => {
+        &mut Cx { store: $s.store, course: $s.course, llm: $s.llm, clock: &mut *$s.clock }
+    };
 }
 
 enum Reply {
@@ -59,19 +32,6 @@ enum Reply {
     GiveUp,
     SkipPlacement,
     Quit,
-}
-
-pub fn human(ms: i64) -> String {
-    let s = ms.max(0) as f64 / 1000.0;
-    if s < 90.0 {
-        format!("{s:.0} seconds")
-    } else if s < 5400.0 {
-        format!("{:.0} minutes", s / 60.0)
-    } else if s < 129_600.0 {
-        format!("{:.1} hours", s / 3600.0)
-    } else {
-        format!("{:.1} days", s / 86_400.0)
-    }
 }
 
 fn kind_label(kind: ProbeKind) -> &'static str {
@@ -137,24 +97,12 @@ impl<'a> Session<'a> {
         clock: Box<dyn FnMut() -> Ts + 'a>,
         pause: Box<dyn FnMut(i64) + 'a>,
     ) -> Res<Self> {
-        let (engine, state, _) = replay(store, course)?;
-        Ok(Self { store, course, llm, clock, pause, engine, state, last_hits: None, summary: Summary::default() })
+        let ctl = Controller::open(store, course)?;
+        Ok(Self { store, course, llm, clock, pause, ctl })
     }
 
     fn now(&mut self) -> Ts {
         (self.clock)()
-    }
-
-    /// Apply an event and, only if the engine accepts it, append it.
-    fn record(&mut self, kind: EventKind) -> Res<(i64, Option<ReviewRecord>)> {
-        let ev = Event { ts: self.now(), kind };
-        let closed = self.engine.apply(&mut self.state, &ev)?;
-        let seq = self.store.append(self.course.id, &ev)?;
-        if let Some(r) = &closed {
-            self.store.cache_review(self.course.id, seq, r)?;
-            self.summary.episodes += 1;
-        }
-        Ok((seq, closed))
     }
 
     fn read(&mut self, input: &mut dyn BufRead, out: &mut dyn Write, placement: bool) -> Res<Reply> {
@@ -170,7 +118,7 @@ impl<'a> Session<'a> {
                 ":q" | ":quit" => return Ok(Reply::Quit),
                 ":map" => {
                     let now = self.now();
-                    map(&self.engine, &self.state, self.course, now, out)?;
+                    map(&self.ctl.engine, &self.ctl.state, self.course, now, out)?;
                 }
                 ":skip" if placement => return Ok(Reply::SkipPlacement),
                 ":help" | ":?" => {
@@ -190,12 +138,13 @@ impl<'a> Session<'a> {
         Ok(line.trim().parse::<u8>().ok().filter(|c| (1..=5).contains(c)))
     }
 
-    fn after_close(&mut self, r: &ReviewRecord, out: &mut dyn Write) -> Res<()> {
+    fn after_close(&mut self, closed: &Closed, out: &mut dyn Write) -> Res<()> {
+        let r = &closed.record;
         if r.purpose == Purpose::Placement {
             return Ok(());
         }
         let now = self.now();
-        let next = self.state.due_at(r.kc, self.engine.cfg.target_r).map_or(String::new(), |t| format!(", next review in {}", human(t - now)));
+        let next = self.ctl.state.due_at(r.kc, self.ctl.engine.cfg.target_r).map_or(String::new(), |t| format!(", next review in {}", human(t - now)));
         writeln!(out, "  {} — level {} of 5{next}", self.course.content.kcs[r.kc].slug, r.level_after)?;
         if r.recalled && !r.told {
             // The episode is over, so the source can no longer give anything away.
@@ -206,7 +155,9 @@ impl<'a> Session<'a> {
         Ok(())
     }
 
-    fn tell(&mut self, kc: Kc, out: &mut dyn Write) -> Res<()> {
+    /// The reveal: the cited source, what a complete answer covers, and any
+    /// belief this learner has shown that the source does not support.
+    fn show_source(&mut self, kc: Kc, out: &mut dyn Write) -> Res<()> {
         let content = &self.course.content.kcs[kc];
         writeln!(out, "\nHere is what the source says:")?;
         for span in content.spans(&self.course.content.chunks) {
@@ -216,62 +167,31 @@ impl<'a> Session<'a> {
         for r in &content.rubric {
             writeln!(out, "  - {}", r.point)?;
         }
-        for &m in &self.state.kcs[kc].misconceptions {
+        for &m in &self.ctl.state.kcs[kc].misconceptions {
             if let Some(mc) = content.misconceptions.get(m as usize) {
                 writeln!(out, "Watch for this belief, which the source does not support: {}", mc.belief)?;
             }
         }
-        let (_, closed) = self.record(EventKind::Told { kc })?;
-        if let Some(r) = closed {
-            self.after_close(&r, out)?;
-        }
         Ok(())
-    }
-
-    fn probe_ctx_and_ask(&mut self, kc: Kc, kind: ProbeKind, depth: u8) -> Res<Result<roles::Probe, LlmError>> {
-        let content = &self.course.content.kcs[kc];
-        let st = &self.state.kcs[kc];
-        let prior = self.store.prior_questions(self.course.id, kc)?;
-        let told = self.state.episode.as_ref().is_some_and(|ep| ep.kc == kc && ep.told);
-        let narrower = depth > 0 && !told;
-        let shown: &[usize] = match &self.last_hits {
-            Some((k, hits)) if *k == kc && narrower => hits,
-            _ => &[],
-        };
-        let missing: Vec<&str> = if narrower {
-            content.rubric.iter().enumerate().filter(|(i, _)| !shown.contains(i)).map(|(_, r)| r.point.as_str()).collect()
-        } else {
-            Vec::new()
-        };
-        let now = (self.clock)();
-        let ctx = ProbeCtx {
-            kc: content,
-            chunks: &self.course.content.chunks,
-            kind,
-            prerequisites: self.engine.graph.parents(kc).iter().map(|&(p, _)| self.course.content.kcs[p].statement.as_str()).collect(),
-            active_misconceptions: st.misconceptions.iter().filter_map(|&m| content.misconceptions.get(m as usize)).map(|m| m.id.as_str()).collect(),
-            narrower,
-            missing,
-            retest: told,
-            level: st.level,
-            stability_days: st.mem.as_ref().map(|m| m.s),
-            retrievability: self.state.retrievability(kc, now),
-            lapses: st.lapses,
-            prior: &prior,
-        };
-        Ok(roles::probe(self.llm, &ctx))
     }
 
     /// Run until nothing is due, the learner stops, or `limit` questions have been asked.
     pub fn run(&mut self, input: &mut dyn BufRead, out: &mut dyn Write, limit: Option<usize>) -> Res<()> {
         loop {
-            if limit.is_some_and(|l| self.summary.questions >= l) {
+            if limit.is_some_and(|l| self.ctl.summary.questions >= l) {
                 writeln!(out, "\nSession limit reached.")?;
                 return Ok(());
             }
-            let now = self.now();
-            match self.engine.next_action(&self.state, now) {
-                Action::Idle { until } => {
+            let step = match self.ctl.next(cx!(self)) {
+                Ok(step) => step,
+                Err(StudyError::Model(e)) => {
+                    writeln!(out, "\nCould not get a question: {e}\nNothing was recorded. Run study again to continue.")?;
+                    return Ok(());
+                }
+                Err(StudyError::Other(e)) => return Err(e),
+            };
+            match step {
+                Step::Idle { now, until } => {
                     match until {
                         // Something just missed comes back within minutes: that is part of this sitting.
                         Some(t) if t > now && t - now <= SHORT_WAIT_MS => {
@@ -293,8 +213,11 @@ impl<'a> Session<'a> {
                     }
                     return Ok(());
                 }
-                Action::Tell { kc } => {
-                    self.tell(kc, out)?;
+                Step::Tell { kc, abandoned } => {
+                    self.show_source(kc, out)?;
+                    if let Some(c) = &abandoned {
+                        self.after_close(c, out)?;
+                    }
                     write!(out, "Press enter when you have read it (:q to stop). ")?;
                     out.flush()?;
                     let mut line = String::new();
@@ -302,37 +225,22 @@ impl<'a> Session<'a> {
                         return Ok(());
                     }
                 }
-                Action::Probe { kc, probe, depth, purpose } => {
-                    let asked = match self.probe_ctx_and_ask(kc, probe, depth)? {
-                        Ok(p) => p,
-                        Err(e) => {
-                            writeln!(out, "\nCould not get a question: {e}\nNothing was recorded. Run study again to continue.")?;
-                            return Ok(());
-                        }
-                    };
-                    self.summary.rejected_probes += usize::from(!asked.rejected.is_empty());
-                    self.summary.fallback_probes += usize::from(asked.fallback);
-                    let was_placement = self.state.mode == Mode::Placement;
-                    let (probe_seq, closed) = self.record(EventKind::ProbeIssued { kc, probe, depth })?;
-                    if let Some(r) = closed {
-                        self.after_close(&r, out)?;
+                Step::Probe(asked) => {
+                    if let Some(c) = &asked.abandoned {
+                        self.after_close(c, out)?;
                     }
-                    self.store.save_transcript(self.course.id, probe_seq, kc, &asked.question, None, None)?;
-                    self.summary.questions += 1;
-
-                    let after_reveal = self.state.episode.as_ref().is_some_and(|ep| ep.told);
-                    let tag = match (after_reveal, depth > 0 && purpose != Purpose::Placement) {
+                    let tag = match (asked.after_reveal, asked.depth > 0 && asked.purpose != Purpose::Placement) {
                         (true, _) => ", after reading the source",
                         (false, true) => ", follow-up",
                         (false, false) => "",
                     };
-                    writeln!(out, "\n[{} · {}{tag}]", purpose_label(purpose), kind_label(probe))?;
+                    writeln!(out, "\n[{} · {}{tag}]", purpose_label(asked.purpose), kind_label(asked.probe))?;
                     writeln!(out, "{}", asked.question)?;
                     let shown_at = self.now();
-                    let answer = match self.read(input, out, was_placement)? {
+                    let answer = match self.read(input, out, asked.placement)? {
                         Reply::Quit => return Ok(()),
                         Reply::SkipPlacement => {
-                            self.record(EventKind::DiagSkipped)?;
+                            self.ctl.skip_placement(cx!(self))?;
                             writeln!(out, "Placement skipped. Everything will be treated as new.")?;
                             continue;
                         }
@@ -342,43 +250,26 @@ impl<'a> Session<'a> {
                     let latency_ms = (self.now() - shown_at).clamp(0, i64::from(u32::MAX)) as u32;
 
                     let Some(answer) = answer else {
-                        self.store.save_transcript(self.course.id, probe_seq, kc, &asked.question, Some(""), Some("gave_up"))?;
-                        let episode_told = self.state.episode.as_ref().is_some_and(|ep| ep.told);
-                        let closed = if was_placement || episode_told {
-                            // No second reveal: record it as a failed attempt.
-                            let attempt = Attempt { evidence: guards::no_answer(), latency_ms, answer_chars: 0, confidence: None };
-                            self.record(EventKind::AttemptGraded { kc, attempt })?.1
-                        } else {
-                            self.record(EventKind::GaveUp { kc })?.1
-                        };
-                        if let Some(r) = closed {
-                            self.after_close(&r, out)?;
+                        let gave = self.ctl.give_up(cx!(self), latency_ms)?;
+                        if let Some(c) = &gave.closed {
+                            self.after_close(c, out)?;
                         }
-                        self.announce_placement_end(was_placement, out)?;
+                        self.announce_placement_end(gave.placement_finished, out)?;
                         continue;
                     };
 
-                    let confidence = if was_placement { None } else { self.confidence(input, out)? };
-                    let content = &self.course.content.kcs[kc];
-                    let pass = self.engine.cfg.rating.pass_completeness;
-                    let (graded, raw) = match roles::grade(self.llm, &asked.question, &answer, content, &self.course.content.chunks, pass) {
+                    let confidence = if asked.placement { None } else { self.confidence(input, out)? };
+                    let graded = match self.ctl.answer(cx!(self), &answer, confidence, latency_ms) {
                         Ok(g) => g,
-                        Err(e) => {
+                        Err(StudyError::Model(e)) => {
                             writeln!(out, "\nCould not grade that: {e}\nYour answer was not recorded. Run study again to continue.")?;
                             return Ok(());
                         }
+                        Err(StudyError::Other(e)) => return Err(e),
                     };
-                    self.summary.overclaims += usize::from(graded.overclaimed);
-                    let verdict = graded.evidence.verdict(&self.engine.cfg.rating);
-                    let log = serde_json::json!({ "evidence": graded.evidence, "hits": graded.hits, "struck": graded.notes, "grader": raw });
-                    self.store.save_transcript(self.course.id, probe_seq, kc, &asked.question, Some(&answer), Some(&log.to_string()))?;
-                    let attempt = Attempt { evidence: graded.evidence.clone(), latency_ms, answer_chars: answer.chars().count() as u32, confidence };
-                    let (_, closed) = self.record(EventKind::AttemptGraded { kc, attempt })?;
-                    self.last_hits = Some((kc, graded.hits.clone()));
-
-                    if !was_placement {
-                        let total = content.rubric.len();
-                        match verdict {
+                    if !asked.placement {
+                        let total = graded.rubric_points;
+                        match graded.verdict {
                             Verdict::Pass => writeln!(out, "Yes. {} of {total} points shown in your words.", graded.hits.len())?,
                             Verdict::Vague => writeln!(out, "Not there yet: {} of {total} points shown in your words.", graded.hits.len())?,
                             Verdict::Wrong => writeln!(out, "No.")?,
@@ -386,58 +277,33 @@ impl<'a> Session<'a> {
                     } else {
                         writeln!(out, "Noted.")?;
                     }
-                    if let Some(r) = closed {
-                        self.after_close(&r, out)?;
+                    if let Some(c) = &graded.closed {
+                        self.after_close(c, out)?;
                     }
-                    self.announce_placement_end(was_placement, out)?;
+                    self.announce_placement_end(graded.placement_finished, out)?;
                 }
             }
         }
     }
 
-    fn announce_placement_end(&mut self, was_placement: bool, out: &mut dyn Write) -> Res<()> {
-        if was_placement && self.state.mode == Mode::Tutoring {
-            let known = self.state.kcs.iter().filter(|s| s.mem.is_some()).count();
-            writeln!(out, "\nPlacement done. {known} of {} components look known; they will be checked as they come due. The rest start from the source.", self.state.kcs.len())?;
+    fn announce_placement_end(&mut self, finished: bool, out: &mut dyn Write) -> Res<()> {
+        if finished {
+            let known = self.ctl.state.kcs.iter().filter(|s| s.mem.is_some()).count();
+            writeln!(out, "\nPlacement done. {known} of {} components look known; they will be checked as they come due. The rest start from the source.", self.ctl.state.kcs.len())?;
         }
         Ok(())
     }
 }
 
-/// Result of checking that the stored log reproduces the stored reviews.
-#[derive(Debug, PartialEq)]
-pub struct Verification {
-    pub events: usize,
-    pub reviews: usize,
-}
-
-/// Replay the log twice from nothing and compare against what was cached as
-/// the session ran. Any difference means the state is not a function of the log.
-pub fn verify(store: &Store, course: &Course) -> Res<Verification> {
-    let engine = engine_for(course)?;
-    let stored = store.events(course.id)?;
-    let events: Vec<Event> = stored.iter().map(|e| e.1.clone()).collect();
-    let (a, records) = engine.replay(&course.params, &events)?;
-    let (b, again) = engine.replay(&course.params, &events)?;
-    if a != b || records != again {
-        return Err("two replays of the same log disagree".into());
-    }
-    let replayed: Vec<String> = records.iter().map(serde_json::to_string).collect::<Result<_, _>>()?;
-    let cached: Vec<String> = store.cached_reviews(course.id)?.into_iter().map(|r| r.1).collect();
-    if replayed != cached {
-        let at = replayed.iter().zip(&cached).position(|(x, y)| x != y).unwrap_or(replayed.len().min(cached.len()));
-        return Err(format!("replay produced {} reviews, the cache has {}; first difference at review {at}", replayed.len(), cached.len()).into());
-    }
-    Ok(Verification { events: events.len(), reviews: records.len() })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::llm::schema::{GradeCorrectness, GradeOut, RubricHit};
-    use crate::llm::{Request, Role};
-    use crate::store::tests::sample;
-    use meno_core::EngineCfg;
+    use meno_core::{EngineCfg, Event, EventKind};
+    use meno_engine::controller::{Summary, replay};
+    use meno_engine::llm::schema::{GradeCorrectness, GradeOut, RubricHit};
+    use meno_engine::llm::{LlmError, Request, Role};
+    use meno_engine::reports::verify;
+    use meno_engine::store::fixtures::sample;
     use serde_json::{Value, json};
     use std::cell::{Cell, RefCell};
     use std::collections::VecDeque;
@@ -579,7 +445,7 @@ mod tests {
             let mut session = Session::open(&self.store, &self.course, &self.llm, Box::new(tick), Box::new(pause)).unwrap();
             let mut input = std::io::BufReader::new(Learner { screen: self.screen.clone(), pending: VecDeque::new(), answer });
             session.run(&mut input, &mut Screen(self.screen.clone()), Some(limit)).unwrap();
-            (std::mem::take(&mut session.summary), session.state.clone())
+            (std::mem::take(&mut session.ctl.summary), session.ctl.state.clone())
         }
 
         fn screen(&self) -> String {
@@ -733,13 +599,5 @@ mod tests {
         session.run(&mut std::io::empty(), &mut out, None).unwrap();
         assert!(String::from_utf8_lossy(&out).contains("Nothing was recorded"));
         assert_eq!(rig.store.events(rig.course.id).unwrap().len(), before);
-    }
-
-    #[test]
-    fn durations_read_naturally() {
-        assert_eq!(human(45_000), "45 seconds");
-        assert_eq!(human(600_000), "10 minutes");
-        assert_eq!(human(3 * 3_600_000), "3.0 hours");
-        assert_eq!(human(4 * 86_400_000 + 43_200_000), "4.5 days");
     }
 }

@@ -1,0 +1,15 @@
+[package]
+name = "meno-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+meno-core = { path = "../core" }
+dom_smoothie = "0.20"
+rusqlite = { version = "0.43", features = ["bundled"] }
+schemars = "1.2"
+serde.workspace = true
+serde_json.workspace = true
+ureq = { version = "3.6", features = ["json"] }

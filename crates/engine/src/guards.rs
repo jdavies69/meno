@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// Lower-cased words with their byte ranges. Punctuation, case and spacing do
 /// not take part in matching; the words and their order do.
-fn spans(s: &str) -> Vec<(usize, usize, String)> {
+pub(crate) fn spans(s: &str) -> Vec<(usize, usize, String)> {
     let mut out = Vec::new();
     let mut start = None;
     for (i, c) in s.char_indices() {

@@ -128,7 +128,7 @@ pub struct Store {
     db: Connection,
 }
 
-type Res<T> = Result<T, Box<dyn std::error::Error>>;
+use crate::Res;
 
 impl Store {
     pub fn open(path: &Path) -> Res<Self> {
@@ -141,7 +141,6 @@ impl Store {
         Ok(Self { db })
     }
 
-    #[cfg(test)]
     pub fn in_memory() -> Res<Self> {
         let db = Connection::open_in_memory()?;
         db.execute_batch(SCHEMA)?;
@@ -199,6 +198,13 @@ impl Store {
     pub fn courses(&self) -> Res<Vec<(i64, String, String)>> {
         let mut q = self.db.prepare("SELECT id, title, origin FROM course ORDER BY id")?;
         let rows = q.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Every course id, oldest first.
+    pub fn course_ids(&self) -> Res<Vec<i64>> {
+        let mut q = self.db.prepare("SELECT id FROM course ORDER BY id")?;
+        let rows = q.query_map([], |r| r.get(0))?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
@@ -329,16 +335,29 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// The latest answered questions about a KC, oldest first: the question,
+    /// the answer, and what the grader logged.
+    pub fn recent_exchanges(&self, course: i64, kc: usize, limit: usize) -> Res<Vec<(String, String, Option<String>)>> {
+        let mut q = self.db.prepare(
+            "SELECT question, answer, grade FROM (
+               SELECT seq, question, answer, grade FROM transcript
+               WHERE course_id = ?1 AND kc = ?2 AND answer IS NOT NULL ORDER BY seq DESC LIMIT ?3
+             ) ORDER BY seq",
+        )?;
+        let rows = q.query_map(params![course, kc as i64, limit as i64], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     #[cfg(test)]
     pub fn raw(&self) -> &Connection {
         &self.db
     }
 }
 
-#[cfg(test)]
-pub(crate) mod tests {
+/// A two-component course for tests, here and in the crates built on this one.
+#[doc(hidden)]
+pub mod fixtures {
     use super::*;
-    use meno_core::{Attempt, Correctness, EventKind, Evidence, ProbeKind};
 
     pub fn sample() -> CourseContent {
         let text = "Water boils at 100 C at sea level. At altitude it boils at a lower temperature.";
@@ -368,6 +387,13 @@ pub(crate) mod tests {
             edges: vec![Edge { prereq: 0, dependent: 1, weight: 0.6 }],
         }
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fixtures::sample;
+    use super::*;
+    use meno_core::{Attempt, Correctness, EventKind, Evidence, ProbeKind};
 
     #[test]
     fn a_course_round_trips() {

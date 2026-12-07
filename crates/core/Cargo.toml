@@ -3,6 +3,7 @@ name = "meno-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [dependencies]
 fsrs = "7.0.0"

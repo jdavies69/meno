@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    name: Rust tests and offline evaluation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install stable Rust
+        run: rustup update stable
+      - name: Test workspace
+        run: cargo +stable test --locked --workspace
+      - name: Evaluate offline grader safeguards
+        run: cargo +stable run --locked -p meno -- eval
+
+  macos:
+    name: macOS app build and integration check
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install stable Rust
+        run: rustup update stable
+      - name: Build app from source
+        env:
+          RUSTUP_TOOLCHAIN: stable
+        run: ./apps/macos/scripts/bundle.sh --engine
+      - name: Exercise the app with the offline model
+        run: |
+          codesign --verify --strict apps/macos/build/Meno.app
+          apps/macos/build/Meno.app/Contents/MacOS/Meno --selftest "$RUNNER_TEMP/meno.db"

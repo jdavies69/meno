@@ -1,4 +1,13 @@
 /target
+.DS_Store
+.env
+.env.*
+!.env.example
 *.db
 *.db-wal
 *.db-shm
+/apps/macos/.build/
+/apps/macos/.swiftpm/
+/apps/macos/build/
+/apps/macos/Frameworks/
+/apps/macos/Sources/MenoEngine/MenoEngine.swift

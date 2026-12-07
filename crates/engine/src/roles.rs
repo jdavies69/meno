@@ -95,14 +95,25 @@ impl std::fmt::Display for ExtractError {
 
 impl std::error::Error for ExtractError {}
 
+pub const fn extract_attempts() -> usize {
+    EXTRACT_ATTEMPTS
+}
+
 pub fn extract(llm: &dyn Llm, chunks: &[Chunk]) -> Result<Extraction, ExtractError> {
+    extract_with(llm, chunks, &mut |_, _| {})
+}
+
+/// As [`extract`], reporting each attempt as it starts: its number from 1,
+/// and how many faults the previous attempt was rejected for.
+pub fn extract_with(llm: &dyn Llm, chunks: &[Chunk], on_attempt: &mut dyn FnMut(usize, usize)) -> Result<Extraction, ExtractError> {
     let mut user = String::from("Source chunks:\n");
     for (i, c) in chunks.iter().enumerate() {
         let _ = write!(user, "\n[chunk {i}]\n{}\n", c.text);
     }
     let schema = schema::extract();
     let mut faults: Vec<String> = Vec::new();
-    for _ in 0..EXTRACT_ATTEMPTS {
+    for attempt in 1..=EXTRACT_ATTEMPTS {
+        on_attempt(attempt, faults.len());
         let prompt = if faults.is_empty() { user.clone() } else { with_faults(&user, &faults) };
         let out: ExtractOut = match call(llm, Role::Extractor, EXTRACT_SYSTEM, &prompt, &schema) {
             Ok(o) => o,

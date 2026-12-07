@@ -1,0 +1,25 @@
+[package]
+name = "meno-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+name = "meno_ffi"
+crate-type = ["lib", "staticlib"]
+
+[[bin]]
+name = "uniffi-bindgen-swift"
+path = "src/bin/uniffi-bindgen-swift.rs"
+required-features = ["bindgen"]
+
+[features]
+# Only the binding generator needs uniffi's command-line code.
+bindgen = ["uniffi/cli"]
+
+[dependencies]
+meno-core = { path = "../core" }
+meno-engine = { path = "../engine" }
+serde_json = "1"
+uniffi = "0.33"

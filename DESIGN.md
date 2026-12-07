@@ -1,6 +1,6 @@
 # meno — design, as built
 
-A single-binary local learning engine: FSRS memory modelling per knowledge
+A local learning engine shared by the CLI and macOS app: FSRS memory modelling per knowledge
 component (KC), a prerequisite graph with fractional implicit repetition (FIRe),
 and strict Socratic probing. Rust and SQLite own every decision. The model only
 turns text into structured proposals, and Rust checks each one against the text
@@ -17,17 +17,9 @@ is not done.
 
 ## Running it
 
-```
-cargo build --release                      # target/release/meno
-export ANTHROPIC_API_KEY=...               # or MENO_PROVIDER=openai, OPENAI_API_KEY,
-                                           #    OPENAI_BASE_URL, MENO_MODEL
-meno learn https://example.com/article # or a file, or "a topic in a sentence"
-meno study                             # placement first, then what is due
-meno status | calibrate | optimise | replay | courses
-meno eval                              # guard suite, no model needed
-meno eval --live --save run.json       # grader agreement with labels (calls the model)
-cargo test --workspace                     # 66 tests, about a minute, no network
-```
+See the [quickstart](README.md) for installation, the offline demo, and creating
+a course. Run `meno eval` for the offline guard suite or
+`meno eval --live --save run.json` for grader agreement with a model.
 
 The default model is `claude-opus-5-5` over the Messages API, with server-side
 refusal fallbacks switched on (`MENO_NO_FALLBACK=1` turns them off).
@@ -49,19 +41,26 @@ crates/
     fit.rs          event log -> FSRS items -> compute_parameters, evaluate
     rng.rs          SplitMix64, so replay does not depend on a library's RNG
     sim/            synthetic learners, baselines, Monte Carlo harness
-  cli/    meno — the binary
+  engine/ meno-engine — shared I/O and study controller
     store.rs        SQLite: content tables and the append-only event log
     llm/            provider trait, two providers, role schemas, strict-schema normaliser
     roles.rs        the prompts, and retry-with-faults around each call
     guards.rs       checks on every model output
     ingest.rs       URL / file / topic -> span-indexed chunks
-    session.rs      the terminal loop, skill map, replay verification
+    controller.rs   course placement, questions, answers, and session actions
+    reports.rs      calibration, fitting, and replay verification
+    offline.rs      sample course, questions, and grader
+  ffi/    meno-ffi — UniFFI interface to the shared engine
+  cli/    meno — terminal interface
+    session.rs      the terminal study loop and skill map
+    demo.rs         terminal entry point for the offline sample
     eval.rs         guard suite, live and recorded grader agreement
     eval/cases.json labelled answers, adversarial grader outputs, probe cases
+apps/
+  macos/  SwiftUI interface and app build scripts
 ```
 
-`core` depends on `fsrs`, `petgraph` and `serde`. Everything that can be wrong
-in a way a test can catch lives there.
+`core` depends on `fsrs`, `petgraph` and `serde`. The scheduling logic runs without a clock, a database, or a model provider.
 
 ## 2. SQLite schema
 
