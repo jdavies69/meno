@@ -22,15 +22,15 @@ impl OpenAiCompatible {
 
     /// `base` falls back to OpenAI's own endpoint; a local server may need no key.
     pub fn new(base: Option<&str>, key: Option<&str>, model: Option<&str>) -> Result<Self, LlmError> {
+        Self::with_timeout(base, key, model, super::MODEL_TIMEOUT)
+    }
+
+    pub fn with_timeout(base: Option<&str>, key: Option<&str>, model: Option<&str>, timeout: Duration) -> Result<Self, LlmError> {
         let given = |v: Option<&str>| v.map(str::trim).filter(|v| !v.is_empty()).map(str::to_string);
         let base = given(base).unwrap_or_else(|| DEFAULT_BASE.into());
         let model = given(model)
             .ok_or_else(|| LlmError::Config("set MENO_MODEL to the model name your OpenAI-compatible server expects".into()))?;
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .timeout_global(Some(Duration::from_secs(600)))
-            .http_status_as_error(false)
-            .build()
-            .into();
+        let agent = super::http_agent(timeout);
         Ok(Self { base: base.trim_end_matches('/').to_string(), key: given(key), model, agent })
     }
 

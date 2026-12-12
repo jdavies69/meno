@@ -1,0 +1,98 @@
+<!doctype html><html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Two answers to one question · Meno</title>
+<style>
+:root{color-scheme:light;--ink:#182b27;--soft:#4d5b53;--line:#bbc4b6;--green:#164c3c;--clay:#923b20;--sheet:#fffef9}
+*{box-sizing:border-box}body{margin:0;background:#f5f4eb;color:var(--ink);font:17px/1.5 -apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif}
+main{max-width:1000px;padding:24px 5% 45px;margin:auto}header,footer{display:flex;flex-wrap:wrap;gap:6px 22px;justify-content:space-between;align-items:baseline;border-bottom:1px solid var(--line);padding-bottom:13px;font-size:.92rem;color:var(--soft)}header b{font-size:1.33rem;letter-spacing:-.05em;color:var(--ink)}
+h1,h2,h3,p,figure,dl,dd,li{margin:0}h1,h2,h3,.total{font:normal clamp(36px,6.1vw,65px)/1.06 Baskerville,Georgia,serif;letter-spacing:-.035em;text-wrap:balance}h1{margin:36px 0 16px}h2{font-size:clamp(29px,4vw,41px);margin:36px 0 14px}h3{font-size:clamp(23px,3vw,30px);margin:0 0 11px}p{max-width:66ch;margin-bottom:14px}.intro{font-size:clamp(18px,2.3vw,21px);line-height:1.44}
+.seq{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;list-style:none;padding:0;margin:27px 0}
+.seq li{min-width:0;padding:12px 0;border-top:2px solid var(--green)}.seq strong{display:block;margin:0 0 7px}.seq p{font-size:1rem;color:var(--soft)}
+.demo{border:1px solid #c4cabf;background:var(--sheet);box-shadow:0 5px 0 #e7e6db}
+fieldset{border:0;margin:0;min-inline-size:0;padding:0}legend{font-weight:600;font-size:1rem;padding:0;margin:0 0 10px}#options{margin:25px 0 18px}
+.buttons{display:flex;gap:6px;flex-wrap:wrap}label{cursor:pointer;position:relative;flex:1 1 135px;display:flex;align-items:center;gap:8px;justify-content:center;min-height:47px;border:1px solid #a2afa2;padding:9px 10px;font-size:1rem;border-radius:6px;background:#fefdf8}label:has(:checked){color:white;background:var(--green);border-color:var(--green)}
+input{margin:0;inline-size:16px;block-size:16px;accent-color:#ba6436}label:focus-within{outline:3px solid #a24921;outline-offset:2px}
+#selected{margin:20px 23px 10px}#selected h3{margin:0 0 8px}
+.pair{display:grid;grid-template-columns:1fr 1fr;border-top:1px solid var(--line)}
+.result{min-width:0;padding:19px 23px}.result+.result{border-left:1px solid var(--line);background:#f2f7ef}
+.caption{display:flex;align-items:baseline;gap:6px 19px;justify-content:space-between;flex-wrap:wrap}.caption b{font-size:1.05rem}.caption span{color:var(--soft);font-size:.86rem}
+.figures{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:16px 0 18px}.figures div{display:flex;flex-direction:column-reverse;justify-content:flex-end;border-top:1px solid #ced4c7;padding:7px 0 0}
+dt{font-size:.88rem;color:var(--soft)}dd{font-variant-numeric:tabular-nums}.total{font-size:2.2rem}.replay{font-size:.95rem;border-top:1px solid var(--line);padding-top:9px}.replay b{display:inline-block}.status{font-size:1rem;margin:0}.caution{color:var(--clay)}
+#spoken{padding:17px 23px 18px;border-top:1px solid var(--line);font-size:1rem}
+.fine{font-size:.91rem;color:var(--soft);margin:13px 0 0}
+.issues{margin:21px 0 0}.issues div{display:grid;grid-template-columns:minmax(125px,25%) 1fr;gap:20px;padding:14px 0;border-top:1px solid var(--line)}
+.issues dt{font-size:1rem;font-weight:600;color:var(--ink)}.issues dd{font-size:1rem}
+.info{border-left:3px solid var(--clay);padding-left:16px;margin:23px 0}
+footer{margin-top:30px;border-top:1px solid var(--line);border-bottom:0;padding-top:14px;font-size:.88rem}
+.print{display:none}table{width:100%;border-collapse:collapse;text-align:left;font-size:1rem;margin-top:12px}th,td{padding:10px 6px;border-top:1px solid var(--line);vertical-align:top}
+@media(max-width:700px){body{font-size:16px}main{padding:17px 5% 30px}.seq{grid-template-columns:1fr;gap:0;margin:19px 0}.seq li{padding:12px 0;border-top:1px solid var(--line)}.seq p{margin:0}.seq strong{margin-bottom:2px}.pair{grid-template-columns:1fr}.result+.result{border-left:0;border-top:1px solid var(--line)}.result{padding:16px 18px}.figures{margin:10px 0}.figures div{padding-top:4px}.total{font-size:1.95rem}#selected{margin:17px 18px 10px}#spoken{padding:15px 18px}.issues div{grid-template-columns:1fr;gap:4px}.buttons{display:grid;grid-template-columns:1fr 1fr}label{font-size:.93rem;padding:7px;gap:5px}h1{margin-top:26px}}
+@media print{@page{size:letter;margin:17mm}body{background:white;font-size:11pt}main{max-width:none;padding:0}.intro{font-size:13pt}h1{font-size:34pt;margin:24px 0 12px}h2{margin:18px 0 11px;font-size:23pt}.seq p,.issues dd,.issues dt,th,td,.fine{font-size:10.5pt}.seq{margin:15px 0}.seq li{padding:8px 0 0}#options,.demo,.web{display:none!important}.print{display:block}#more{break-before:page}tr,.issues div{break-inside:avoid}footer{margin-top:20px}}
+
+#options{display:grid;grid-template-columns:1fr 1fr;gap:17px 19px}#options[hidden]{display:none}
+label{padding:8px 9px;font-size:.94rem;flex:1 1 75px}legend{font-size:1rem}
+fieldset:last-child{grid-column:1/-1}
+#panel{padding:24px 25px 22px;border-top:4px solid var(--green)}
+#panel[data-once=false]{border-top-color:var(--clay)}
+#panel[data-once=false] h3{color:var(--clay)}
+.output{display:grid;gap:20px;grid-template-columns:1.5fr 1fr 1fr;margin:19px 0 15px}
+.output div{min-width:0;border-top:1px solid var(--line);padding-top:8px}
+.output dd{font:normal clamp(22px,3vw,32px)/1.22 Baskerville,Georgia,serif}
+#next{margin:18px 0 0;border-top:1px solid var(--line);padding-top:12px}
+#print-side{display:none}
+@media(max-width:770px){#options{grid-template-columns:1fr}.buttons{display:flex}#panel{padding:15px 18px}.output{gap:11px;grid-template-columns:1.2fr 1fr}.output div:first-child{grid-column:1/-1}.output dd{font-size:24px}.edition .buttons{display:grid;grid-template-columns:1fr 1fr}}
+@media print{@page{margin:13mm}body{font-size:10.5pt;line-height:1.32}.intro{font-size:12pt}h1{margin:14px 0 10px;font-size:32pt}h2{font-size:21pt;margin:14px 0 9px}p{margin:0 0 10px}.issues{margin:8px 0}.issues div{padding:8px 0}.info{margin:11px 0}.print{font-size:10pt}th,td{padding:6px}.fine{font-size:10pt}.print,.issues div,footer{break-inside:avoid}footer{margin-top:10px;padding-top:9px;font-size:9.5pt}}
+</style></head><body><main>
+<header><b>Meno</b><span>Private Mac rehearsal</span></header>
+<h1>Two answers to one question</h1>
+<p class="intro">Two sessions open the same lesson. One records an answer while the other still shows the question. What happens if you answer again?</p>
+<p class="info"><b>Use one session per library.</b> If another session changed the course, stop. Reopen the library and check the recorded answer before continuing.</p>
+<div id="options" hidden>
+<fieldset><legend>First answer</legend><div class="buttons">
+<label><input type="radio" name="first" value="pass" checked>Correct</label><label><input type="radio" name="first" value="miss">Miss</label><label><input type="radio" name="first" value="give">Give up</label></div></fieldset>
+<fieldset><legend>Second attempt</legend><div class="buttons">
+<label><input type="radio" name="second" value="pass">Correct</label><label><input type="radio" name="second" value="miss" checked>Miss</label><label><input type="radio" name="second" value="give">Give up</label></div></fieldset>
+<fieldset class="edition"><legend>Which version wrote first and second?</legend><div class="buttons">
+<label><input type="radio" name="order" value="old-old">Both earlier</label><label><input type="radio" name="order" value="new-new" checked>Both updated</label><label><input type="radio" name="order" value="old-new">Earlier then updated</label><label><input type="radio" name="order" value="new-old">Updated then earlier</label></div></fieldset></div>
+<section class="demo" id="panel" aria-live="polite" aria-atomic="true" data-once="true">
+<h3 id="title">The first answer stands.</h3>
+<p id="event">The updated session declined the late answer.</p>
+<dl class="output"><div><dt>Answer on file</dt><dd id="choice">Correct</dd></div><div><dt>Reviews</dt><dd id="count">1</dd></div><div><dt>Study replay</dt><dd id="replay">Matched</dd></div></dl>
+<p id="next">Close the stale session. Reopen the course and continue from the recorded answer.</p></section>
+<p class="fine web">Try two correct answers with both earlier versions. They left two reviews for a single question. Each selection here reads a recorded test. It cannot open a study library.</p>
+<section class="print">
+<table><thead><tr><th>Versions in order</th><th>Later answer</th><th>History replay</th></tr></thead>
+<tbody><tr><td>Both earlier</td><td>Accepted</td><td>Failed</td></tr><tr><td>Both updated</td><td>Declined</td><td>Matched</td></tr>
+<tr><td>Earlier then updated</td><td>Declined</td><td>Matched</td></tr><tr><td>Updated then earlier</td><td>Accepted</td><td>Failed</td></tr></tbody></table></section>
+<h2>When the answers arrived together</h2>
+<p>In 18 tests with two earlier sessions, both answers went through. The history failed to replay each time and the Mac checker refused to make a copy.</p>
+<p>With both sessions updated, exactly one answer counted in all 18 tests. Every safety copy reopened, matched the recorded history and had a supporting event for that answer.</p>
+<h2>Three checks on a copy</h2>
+<p>In a separate full-disk test, one written answer was in the transcript. Its grade and review were both missing. The grade log and saved reviews still agreed.</p>
+<dl class="issues">
+<div><dt>Copy integrity</dt><dd>Can the copy be read and verified? A sound file can still contain an incomplete lesson.</dd></div>
+<div><dt>Study replay</dt><dd>Can the log reproduce the reviews? A missing transaction can leave both sides empty.</dd></div>
+<div><dt>Answer history</dt><dd>Is there an event for the answer or a changed grade? The new check flagged the missing grade. A link cannot prove the exact words submitted.</dd></div>
+</dl>
+<p class="info"><b>When evidence is missing,</b> keep the original and the copy. Pause study and sync. Compare a known good history before trying to correct anything.</p>
+<footer><b>Meno</b><span>Optional source changes · Fictional lessons · No live sync</span></footer>
+</main><script>
+const events={"give-give-new-new":{"answer":"give","once":true,"retained":true,"reviews":0},"give-give-new-old":{"answer":"give","once":false,"retained":true,"reviews":0},"give-give-old-new":{"answer":"give","once":true,"retained":true,"reviews":0},"give-give-old-old":{"answer":"give","once":false,"retained":true,"reviews":0},"give-miss-new-new":{"answer":"give","once":true,"retained":true,"reviews":0},"give-miss-new-old":{"answer":"miss","once":false,"retained":false,"reviews":0},"give-miss-old-new":{"answer":"give","once":true,"retained":true,"reviews":0},"give-miss-old-old":{"answer":"miss","once":false,"retained":false,"reviews":0},"give-pass-new-new":{"answer":"give","once":true,"retained":true,"reviews":0},"give-pass-new-old":{"answer":"pass","once":false,"retained":false,"reviews":1},"give-pass-old-new":{"answer":"give","once":true,"retained":true,"reviews":0},"give-pass-old-old":{"answer":"pass","once":false,"retained":false,"reviews":1},"miss-give-new-new":{"answer":"miss","once":true,"retained":true,"reviews":0},"miss-give-new-old":{"answer":"give","once":false,"retained":false,"reviews":0},"miss-give-old-new":{"answer":"miss","once":true,"retained":true,"reviews":0},"miss-give-old-old":{"answer":"give","once":false,"retained":false,"reviews":0},"miss-miss-new-new":{"answer":"miss","once":true,"retained":true,"reviews":0},"miss-miss-new-old":{"answer":"miss","once":false,"retained":true,"reviews":0},"miss-miss-old-new":{"answer":"miss","once":true,"retained":true,"reviews":0},"miss-miss-old-old":{"answer":"miss","once":false,"retained":true,"reviews":0},"miss-pass-new-new":{"answer":"miss","once":true,"retained":true,"reviews":0},"miss-pass-new-old":{"answer":"pass","once":false,"retained":false,"reviews":1},"miss-pass-old-new":{"answer":"miss","once":true,"retained":true,"reviews":0},"miss-pass-old-old":{"answer":"pass","once":false,"retained":false,"reviews":1},"pass-give-new-new":{"answer":"pass","once":true,"retained":true,"reviews":1},"pass-give-new-old":{"answer":"give","once":false,"retained":false,"reviews":1},"pass-give-old-new":{"answer":"pass","once":true,"retained":true,"reviews":1},"pass-give-old-old":{"answer":"give","once":false,"retained":false,"reviews":1},"pass-miss-new-new":{"answer":"pass","once":true,"retained":true,"reviews":1},"pass-miss-new-old":{"answer":"miss","once":false,"retained":false,"reviews":1},"pass-miss-old-new":{"answer":"pass","once":true,"retained":true,"reviews":1},"pass-miss-old-old":{"answer":"miss","once":false,"retained":false,"reviews":1},"pass-pass-new-new":{"answer":"pass","once":true,"retained":true,"reviews":1},"pass-pass-new-old":{"answer":"pass","once":false,"retained":true,"reviews":2},"pass-pass-old-new":{"answer":"pass","once":true,"retained":true,"reviews":1},"pass-pass-old-old":{"answer":"pass","once":false,"retained":true,"reviews":2}}
+const nameOf={pass:'Correct',miss:'Miss',give:'Gave up'}
+const form=document.getElementById('options')
+const set=(id,t)=>document.getElementById(id).textContent=t
+function update(){
+ const [a,b,edition]=['first','second','order'].map(n=>form.querySelector('input[name="'+n+'"]:checked').value)
+ const row=events[[a,b,edition].join('-')]
+ document.getElementById('panel').dataset.once=String(row.once)
+ set('title',row.once?'The first answer stands.':row.retained?'The same answer counted twice.':'The later answer replaced the first.')
+ set('event',row.once?'The updated session declined the late answer.':(edition==='new-old'?'The earlier version could still write after the updated one.':'The earlier sessions both submitted a result.'))
+ set('choice',nameOf[row.answer])
+ set('count',row.reviews)
+ set('replay',row.once?'Matched':'Failed')
+ set('next',row.once?'Close the stale session. Reopen the course and continue from the recorded answer.':'Stop here. Preserve the library and any earlier copies. Check the history before answering again.')
+}
+form.addEventListener('change',update)
+form.hidden=false
+update()
+</script></body></html>

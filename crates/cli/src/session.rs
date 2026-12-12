@@ -64,6 +64,7 @@ pub fn map(engine: &Engine, state: &State, course: &Course, now: Ts, out: &mut d
         let bar: String = (0..5).map(|i| if i < st.level { '#' } else { '.' }).collect();
         let recall = state.retrievability(k, now).map_or("   -".to_string(), |r| format!("{:3.0}%", r * 100.0));
         let due = match state.due_at(k, engine.cfg.target_r) {
+            _ if st.aside => "set aside".to_string(),
             Some(t) if t <= now => "due now".to_string(),
             Some(t) => format!("in {}", human(t - now)),
             None if st.belief.is_some_and(|b| b <= engine.cfg.diag.lo) => "to learn".to_string(),
@@ -81,8 +82,13 @@ pub fn map(engine: &Engine, state: &State, course: &Course, now: Ts, out: &mut d
         let slug: String = kc.slug.chars().take(width).collect();
         writeln!(out, "{slug:width$}  [{bar}]  {recall}  {due}{notes}")?;
     }
-    let learned = state.kcs.iter().filter(|s| s.level >= engine.cfg.mastery_level).count();
-    writeln!(out, "{learned} of {} at level {} or above.", state.kcs.len(), engine.cfg.mastery_level)?;
+    let planned = || state.kcs.iter().filter(|s| !s.aside);
+    let learned = planned().filter(|s| s.level >= engine.cfg.mastery_level).count();
+    writeln!(out, "{learned} of {} at level {} or above.", planned().count(), engine.cfg.mastery_level)?;
+    let aside = state.kcs.len() - planned().count();
+    if aside > 0 {
+        writeln!(out, "{aside} set aside, and not counted.")?;
+    }
     if engine.cfg.fire && state.kcs.iter().any(|s| s.mem_credit.is_some()) {
         writeln!(out, "Trust that practising a topic also refreshes its prerequisites: {:.0}%.", state.fire_trust() * 100.0)?;
     }
@@ -268,10 +274,10 @@ impl<'a> Session<'a> {
                         Err(StudyError::Other(e)) => return Err(e),
                     };
                     if !asked.placement {
-                        let total = graded.rubric_points;
+                        let total = graded.score.points;
                         match graded.verdict {
-                            Verdict::Pass => writeln!(out, "Yes. {} of {total} points shown in your words.", graded.hits.len())?,
-                            Verdict::Vague => writeln!(out, "Not there yet: {} of {total} points shown in your words.", graded.hits.len())?,
+                            Verdict::Pass => writeln!(out, "Yes. {} of {total} points shown in your words.", graded.score.hits)?,
+                            Verdict::Vague => writeln!(out, "Not there yet: {} of {total} points shown in your words.", graded.score.hits)?,
                             Verdict::Wrong => writeln!(out, "No.")?,
                         }
                     } else {
@@ -356,6 +362,10 @@ mod tests {
                         (GradeCorrectness::Incorrect, vec![], false)
                     };
                     let out = GradeOut {
+                        question_checks: vec![meno_engine::llm::schema::QuestionCheck {
+                            criterion: "Point one holds".into(),
+                            learner_quote: hits.first().map(|h| h.learner_quote.clone()).unwrap_or_default(),
+                        }],
                         answer_completeness: hits.len() as f32,
                         rubric_hits: hits,
                         contradiction: String::new(),

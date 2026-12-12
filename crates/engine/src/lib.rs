@@ -11,6 +11,7 @@ pub mod offline;
 pub mod reports;
 pub mod roles;
 pub mod store;
+pub mod video;
 
 use meno_core::Ts;
 use std::path::PathBuf;

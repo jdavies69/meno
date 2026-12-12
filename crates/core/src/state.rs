@@ -80,6 +80,22 @@ pub enum EventKind {
     Told { kc: Kc },
     DiagSkipped,
     ParamsSet { params: Vec<f32> },
+    /// An answer in the latest episode was marked a second time and found to
+    /// pass. `attempt` takes the place of the episode's attempt `index`, and
+    /// the episode closes there: whatever followed that answer in the episode
+    /// no longer counts. The first marking stays in the log.
+    Regraded { kc: Kc, index: usize, attempt: Attempt },
+    /// Material was added to the course. It had `kcs` components before, and
+    /// the new ones follow them, so every earlier event still names what it
+    /// named. Placement, if it was running, ends here with what it had found:
+    /// it was measuring the course as it was.
+    Grew { kcs: usize },
+    /// The plan changed. The components in `aside` are out of it and every
+    /// other one is in: nothing is asked about a component that is set aside,
+    /// and it is not counted. What was learned about it stays, and it comes
+    /// back by leaving it out of a later plan.
+    Planned { aside: Vec<Kc> },
+    StudyGoal { exam: bool },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -91,6 +107,9 @@ pub struct Event {
 
 #[derive(Clone, Debug, PartialEq, Default, Serialize)]
 pub struct KcState {
+    /// The inactive goal keeps its own level. Review timing is shared.
+    pub other_level: u8,
+    pub exam_streak: u8,
     /// Memory from explicit reviews only.
     pub mem: Option<Mem>,
     /// Memory if every implicit repetition counted in full.
@@ -109,10 +128,16 @@ pub struct KcState {
     /// Placement posterior, kept for display.
     pub belief: Option<f32>,
     pub told_at: Option<Ts>,
+    /// Derived only. If the clock went back after a reveal, require the
+    /// normal gap starting at the first subsequent probe on that clock.
+    #[serde(skip)]
+    pub reveal_restart: Option<Ts>,
     pub last_explicit: Option<Ts>,
     pub episodes: u32,
     pub lapses: u32,
     pub misconceptions: BTreeSet<u16>,
+    /// Out of the plan: not asked about and not counted.
+    pub aside: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -188,8 +213,16 @@ pub struct ReviewRecord {
     pub level_after: u8,
 }
 
+/// The state as it stood when an answer was about to be marked.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Checkpoint {
+    pub state: Box<State>,
+    pub ts: Ts,
+}
+
 #[derive(Clone, Debug)]
 pub struct State {
+    pub exam: bool,
     pub model: MemoryModel,
     pub kcs: Vec<KcState>,
     pub mode: Mode,
@@ -201,6 +234,9 @@ pub struct State {
     pub attempts: u64,
     /// Log posterior odds that implicit credit is real.
     pub fire_log_odds: f64,
+    /// One for each answer marked in the latest episode, oldest first, so
+    /// that a marking can be replaced. Emptied when another episode opens.
+    pub checkpoints: Vec<Checkpoint>,
 }
 
 impl State {
@@ -221,6 +257,20 @@ impl State {
             }
             None => plain,
         })
+    }
+
+    /// Recall for a due review. The forward curve and its f32 inverse can
+    /// disagree at the displayed millisecond. Always honor a reached deadline.
+    pub fn due_recall(&self, kc: Kc, now: Ts, target: f32) -> Option<f64> {
+        let r = self.retrievability(kc, now)?;
+        if r <= f64::from(target) {
+            return Some(r);
+        }
+        // Credit can delay the deadline. Skip the blended search until the
+        // earliest possible deadline, just as in due_at.
+        let st = &self.kcs[kc];
+        let earliest = self.model.due_at(st.mem.as_ref()?, target);
+        (now >= earliest && (st.mem_credit.is_none() || self.due_at(kc, target)? <= now)).then_some(r)
     }
 
     /// When predicted recall of `kc` falls to `target`.
@@ -245,6 +295,7 @@ impl State {
 impl PartialEq for State {
     fn eq(&self, o: &Self) -> bool {
         self.model.params() == o.model.params()
+            && self.exam == o.exam
             && self.kcs == o.kcs
             && self.mode == o.mode
             && self.diag == o.diag
@@ -254,6 +305,7 @@ impl PartialEq for State {
             && self.last_was_intro == o.last_was_intro
             && self.attempts == o.attempts
             && self.fire_log_odds == o.fire_log_odds
+            && self.checkpoints == o.checkpoints
     }
 }
 
@@ -264,6 +316,10 @@ pub enum ApplyError {
     WrongKc { open: Kc, got: Kc },
     NotAwaiting { expected: &'static str },
     BadParams(String),
+    /// The log says the course grew from a size it did not have.
+    WrongSize { had: usize, said: usize },
+    /// A plan that sets every component aside leaves nothing to study.
+    EmptyPlan,
 }
 
 impl std::fmt::Display for ApplyError {
@@ -274,6 +330,8 @@ impl std::fmt::Display for ApplyError {
             Self::WrongKc { open, got } => write!(f, "episode is open on KC {open}, event is for KC {got}"),
             Self::NotAwaiting { expected } => write!(f, "episode is not waiting for {expected}"),
             Self::BadParams(e) => write!(f, "{e}"),
+            Self::WrongSize { had, said } => write!(f, "the course is recorded as growing from {said} components when it had {had}"),
+            Self::EmptyPlan => write!(f, "a course needs at least one component left in it"),
         }
     }
 }
@@ -294,6 +352,7 @@ impl Engine {
     pub fn initial_state(&self, params: &[f32]) -> Result<State, String> {
         let placement = self.cfg.diag.enabled && !self.graph.is_empty();
         Ok(State {
+            exam: false,
             model: MemoryModel::new(params)?,
             kcs: vec![KcState::default(); self.graph.len()],
             mode: if placement { Mode::Placement } else { Mode::Tutoring },
@@ -307,16 +366,65 @@ impl Engine {
                 let p = f64::from(self.cfg.fire_prior.clamp(0.01, 0.99));
                 (p / (1.0 - p)).ln()
             },
+            checkpoints: Vec::new(),
         })
     }
 
+    /// The engine for the course as it was when it had only its first `kcs`
+    /// components.
+    fn as_it_was(&self, kcs: usize) -> Self {
+        Self { graph: self.graph.prefix(kcs), cfg: self.cfg.clone() }
+    }
+
     /// Fold a whole log. The result depends on nothing but the arguments.
+    ///
+    /// A course that has grown is replayed as it was at each point: events
+    /// before a [`EventKind::Grew`] are applied to the graph of that time.
     pub fn replay(&self, params: &[f32], events: &[Event]) -> Result<(State, Vec<ReviewRecord>), String> {
-        let mut state = self.initial_state(params)?;
+        let (state, indexed) = self.replay_indexed(params, events)?;
+        Ok((state, indexed.into_iter().map(|(_, record)| record).collect()))
+    }
+
+    /// Include closing event offsets so restored histories can rebuild their review cache.
+    pub fn replay_indexed(&self, params: &[f32], events: &[Event]) -> Result<(State, Vec<(usize, ReviewRecord)>), String> {
+        self.fold_indexed(params, events, true)
+    }
+
+    /// Only for verifying pre-fix caches. Never use for current progress.
+    pub fn legacy_clock_reviews(&self, params: &[f32], events: &[Event]) -> Result<Vec<ReviewRecord>, String> {
+        let (_, rows) = self.fold_indexed(params, events, false)?;
+        Ok(rows.into_iter().map(|(_, r)| r).collect())
+    }
+
+    fn fold_indexed(&self, params: &[f32], events: &[Event], restart_gap: bool) -> Result<(State, Vec<(usize, ReviewRecord)>), String> {
+        let mut sizes = events.iter().filter_map(|ev| match ev.kind {
+            EventKind::Grew { kcs } => Some(kcs),
+            _ => None,
+        });
+        let stage = |size: Option<usize>| size.map_or_else(|| self.clone(), |kcs| self.as_it_was(kcs.min(self.graph.len())));
+        let mut engine = stage(sizes.next());
+        let mut state = engine.initial_state(params)?;
         let mut records = Vec::new();
         for (i, ev) in events.iter().enumerate() {
-            match self.apply(&mut state, ev) {
-                Ok(Some(r)) => records.push(r),
+            // Older logs can contain two consecutive issuances of the same
+            // unanswered follow-up. The second leaves the episode unchanged.
+            if matches!(ev.kind, EventKind::ProbeIssued { depth, .. } if depth > 0)
+                && i > 0
+                && events[i - 1].kind == ev.kind
+            {
+                continue;
+            }
+            if matches!(ev.kind, EventKind::Grew { .. }) {
+                engine = stage(sizes.next());
+            }
+            let supersedes = Self::supersedes(&state, ev);
+            match engine.apply_clock(&mut state, ev, restart_gap) {
+                Ok(Some(r)) => {
+                    if supersedes {
+                        records.pop();
+                    }
+                    records.push((i, r));
+                }
                 Ok(None) => {}
                 Err(e) => return Err(format!("event {i}: {e}")),
             }
@@ -324,8 +432,18 @@ impl Engine {
         Ok((state, records))
     }
 
+    /// Whether the record `ev` produces takes the place of the last one
+    /// produced: a second marking of an episode that had already closed.
+    pub fn supersedes(state: &State, ev: &Event) -> bool {
+        matches!(ev.kind, EventKind::Regraded { .. }) && state.episode.is_none()
+    }
+
     /// Apply one event. Returns the review record if the event closed an episode.
     pub fn apply(&self, state: &mut State, ev: &Event) -> Result<Option<ReviewRecord>, ApplyError> {
+        self.apply_clock(state, ev, true)
+    }
+
+    fn apply_clock(&self, state: &mut State, ev: &Event, restart_gap: bool) -> Result<Option<ReviewRecord>, ApplyError> {
         let check = |k: Kc| if k < self.graph.len() { Ok(()) } else { Err(ApplyError::UnknownKc(k)) };
         match &ev.kind {
             EventKind::ProbeIssued { kc, probe, depth } => {
@@ -345,6 +463,7 @@ impl Engine {
                 }
                 // A new episode abandons whatever was open.
                 let abandoned = self.close(state, ev.ts);
+                state.checkpoints.clear();
                 let placement = state.mode == Mode::Placement;
                 let remedial = !placement
                     && state.remediation.last().is_some_and(|r| r.suspects.first() == Some(kc));
@@ -352,6 +471,9 @@ impl Engine {
                 // memory state is a placeholder, not a fitted estimate.
                 let predicted_r = state.retrievability(*kc, ev.ts).filter(|_| !state.kcs[*kc].inferred);
                 let st = &mut state.kcs[*kc];
+                if restart_gap && st.reveal_restart.or(st.told_at).is_some_and(|t| ev.ts < t) {
+                    st.reveal_restart = Some(ev.ts);
+                }
                 let predicted_split = match (&st.mem, &st.mem_credit) {
                     (Some(m), Some(c)) if !st.inferred => {
                         Some((state.model.retrievability(m, ev.ts), state.model.retrievability(c, ev.ts)))
@@ -379,22 +501,43 @@ impl Engine {
             }
             EventKind::AttemptGraded { kc, attempt } => {
                 check(*kc)?;
-                let ep = state.episode.as_mut().ok_or(ApplyError::NoOpenEpisode)?;
+                let ep = state.episode.as_ref().ok_or(ApplyError::NoOpenEpisode)?;
                 if ep.kc != *kc {
                     return Err(ApplyError::WrongKc { open: ep.kc, got: *kc });
                 }
                 if ep.awaiting != Awaiting::Answer {
                     return Err(ApplyError::NotAwaiting { expected: "an answer" });
                 }
-                ep.attempts.push(attempt.clone());
-                state.attempts += 1;
-                let verdict = attempt.evidence.verdict(&self.cfg.rating);
-                if ep.placement || ep.told || verdict == Verdict::Pass {
-                    return Ok(self.close(state, ev.ts));
+                // Placement gives no marks to look at again.
+                if !ep.placement {
+                    let earlier = std::mem::take(&mut state.checkpoints);
+                    let here = Checkpoint { state: Box::new(state.clone()), ts: ev.ts };
+                    state.checkpoints = earlier;
+                    state.checkpoints.push(here);
                 }
-                let limit = if ep.intro { self.cfg.max_narrow_intro } else { self.cfg.max_narrow };
-                ep.awaiting = if ep.depth < limit { Awaiting::Narrower } else { Awaiting::Tell };
-                Ok(None)
+                Ok(self.mark(state, attempt, ev.ts))
+            }
+            EventKind::Regraded { kc, index, attempt } => {
+                check(*kc)?;
+                let at = state.checkpoints.get(*index).ok_or(ApplyError::NotAwaiting { expected: "a second marking of that answer" })?;
+                match at.state.episode.as_ref() {
+                    Some(ep) if ep.kc == *kc => {}
+                    Some(ep) => return Err(ApplyError::WrongKc { open: ep.kc, got: *kc }),
+                    None => return Err(ApplyError::NoOpenEpisode),
+                }
+                // A second marking that does not pass changes nothing, and is not recorded.
+                if attempt.evidence.verdict(&self.cfg.rating) != Verdict::Pass {
+                    return Err(ApplyError::NotAwaiting { expected: "a second marking that passes" });
+                }
+                let told_at = state.kcs[*kc].told_at;
+                let restart = state.kcs[*kc].reveal_restart;
+                let Checkpoint { state: earlier, ts } = state.checkpoints.swap_remove(*index);
+                *state = *earlier;
+                let record = self.mark(state, attempt, ts);
+                // If the source was shown after that answer, it has still been seen.
+                state.kcs[*kc].told_at = told_at;
+                state.kcs[*kc].reveal_restart = restart;
+                Ok(record)
             }
             EventKind::GaveUp { kc } => {
                 check(*kc)?;
@@ -404,6 +547,10 @@ impl Engine {
                 }
                 if ep.awaiting != Awaiting::Answer || ep.placement || ep.told {
                     return Err(ApplyError::NotAwaiting { expected: "an answer that can be given up on" });
+                }
+                if state.exam {
+                    state.kcs[*kc].exam_streak = 0;
+                    state.kcs[*kc].level = state.kcs[*kc].level.min(3);
                 }
                 ep.gave_up = true;
                 ep.awaiting = Awaiting::Tell;
@@ -420,6 +567,7 @@ impl Engine {
                         return Err(ApplyError::NotAwaiting { expected: "the source to be shown" });
                     }
                     abandoned = self.close(state, ev.ts);
+                    state.checkpoints.clear();
                     let st = &mut state.kcs[*kc];
                     state.episode = Some(Episode {
                         kc: *kc,
@@ -443,19 +591,93 @@ impl Engine {
                 ep.told = true;
                 ep.awaiting = Awaiting::Retest;
                 state.kcs[*kc].told_at = Some(ev.ts);
+                state.kcs[*kc].reveal_restart = None;
                 Ok(abandoned)
             }
             EventKind::DiagSkipped => {
                 let abandoned = self.close(state, ev.ts);
+                state.checkpoints.clear();
                 state.mode = Mode::Tutoring;
                 state.diag = None;
                 Ok(abandoned)
             }
+            EventKind::Grew { kcs } => {
+                if *kcs != state.kcs.len() || *kcs > self.graph.len() {
+                    return Err(ApplyError::WrongSize { had: state.kcs.len(), said: *kcs });
+                }
+                let mut abandoned = None;
+                if state.mode == Mode::Placement {
+                    abandoned = self.close(state, ev.ts);
+                    self.finish_placement(state, ev.ts);
+                }
+                state.kcs.resize(self.graph.len(), KcState::default());
+                // They hold the state at its old size.
+                state.checkpoints.clear();
+                Ok(abandoned)
+            }
+            EventKind::StudyGoal { exam } => {
+                if state.exam == *exam { return Ok(None); }
+                let abandoned = self.close(state, ev.ts);
+                state.checkpoints.clear();
+                for st in &mut state.kcs {
+                    std::mem::swap(&mut st.level, &mut st.other_level);
+                }
+                state.exam = *exam;
+                Ok(abandoned)
+            }
+            EventKind::Planned { aside } => {
+                aside.iter().try_for_each(|&k| check(k))?;
+                let out = |k: Kc| aside.contains(&k);
+                if (0..state.kcs.len()).all(out) {
+                    return Err(ApplyError::EmptyPlan);
+                }
+                for (k, st) in state.kcs.iter_mut().enumerate() {
+                    st.aside = out(k);
+                }
+                // A question about a component that has left the plan is dropped.
+                let abandoned = if state.episode.as_ref().is_some_and(|ep| out(ep.kc)) { self.close(state, ev.ts) } else { None };
+                for frame in &mut state.remediation {
+                    frame.suspects.retain(|&k| !out(k));
+                }
+                state.remediation.retain(|frame| !frame.suspects.is_empty() && !out(frame.origin));
+                if let Some(d) = state.diag.as_mut() {
+                    d.set_aside(aside.iter().fold(0, |mask, &k| mask | 1 << k));
+                    // Placement may have been waiting only on what is now out.
+                    if d.settled(&self.cfg.diag) {
+                        self.finish_placement(state, ev.ts);
+                    }
+                }
+                // They hold the plan as it was.
+                state.checkpoints.clear();
+                Ok(abandoned)
+            }
             EventKind::ParamsSet { params } => {
                 state.model = MemoryModel::new(params).map_err(ApplyError::BadParams)?;
+                // Going back past this would undo it.
+                state.checkpoints.clear();
                 Ok(None)
             }
         }
+    }
+
+    /// Count a marked answer towards the open episode, which the caller has
+    /// checked is waiting for one.
+    fn mark(&self, state: &mut State, attempt: &Attempt, ts: Ts) -> Option<ReviewRecord> {
+        let ep = state.episode.as_mut()?;
+        ep.attempts.push(attempt.clone());
+        state.attempts += 1;
+        let verdict = attempt.evidence.verdict(&self.cfg.rating);
+        if state.exam && !ep.placement && verdict != Verdict::Pass {
+            let st = &mut state.kcs[ep.kc];
+            st.exam_streak = 0;
+            st.level = st.level.min(3);
+        }
+        if ep.placement || ep.told || verdict == Verdict::Pass {
+            return self.close(state, ts);
+        }
+        let limit = if state.exam { 1 } else if ep.intro { self.cfg.max_narrow_intro } else { self.cfg.max_narrow };
+        ep.awaiting = if ep.depth < limit { Awaiting::Narrower } else { Awaiting::Tell };
+        None
     }
 
     /// Close the open episode, if it has at least one graded attempt.
@@ -484,11 +706,11 @@ impl Engine {
                 let st = &mut state.kcs[kc];
                 st.mem = Some(state.model.review(st.mem.as_ref(), out.rating, ts));
                 st.mem_credit = st.mem_credit.map(|c| state.model.review(Some(&c), out.rating, ts));
-                self.update_level(st, &ep, &out);
+                if !state.exam { self.update_level(st, &ep, &out); }
             }
             state.kcs[kc].last_explicit = Some(ts);
             if let Some(d) = state.diag.as_mut() {
-                d.observe(&self.graph, &self.cfg.diag, kc, recalled);
+                d.observe(&self.graph, &self.cfg.diag, kc, recalled, ep.attempts[0].options);
                 if d.settled(&self.cfg.diag) {
                     self.finish_placement(state, ts);
                 }
@@ -505,7 +727,23 @@ impl Engine {
             st.mem_credit = st.mem_credit.map(|c| state.model.review(Some(&c), out.rating, ts));
             st.inferred = false;
             st.last_explicit = Some(ts);
-            self.update_level(st, &ep, &out);
+            if state.exam {
+                // Follow-ups repair a miss, but never count as independent evidence.
+                let first = &ep.attempts[0];
+                if out.first_pass && !ep.told && first.options == 4 && first.confidence.is_none_or(|c| c > 2) {
+                    st.exam_streak = (st.exam_streak + 1).min(4);
+                } else {
+                    st.exam_streak = 0;
+                }
+                if !out.first_pass { st.lapses += 1; }
+                st.level = match st.exam_streak {
+                    4 => 4,
+                    1..=3 => 3,
+                    _ => 2,
+                };
+            } else {
+                self.update_level(st, &ep, &out);
+            }
             match out.misconception {
                 Some(m) => {
                     st.misconceptions.insert(m);
@@ -561,7 +799,12 @@ impl Engine {
             }
             Rating::Hard => st.level = st.level.max((st.level + 1).min(3)),
             Rating::Good | Rating::Easy => {
-                let recently_told = st.told_at.is_some_and(|t| ep.started - t < self.cfg.unprompted_gap_ms);
+                // Returning to the original clock must not bypass the real
+                // reveal gap, even after a probe on a slower offline device.
+                let since = st.told_at.map(|t| {
+                    if ep.started < t { st.reveal_restart.unwrap_or(t) } else { t }
+                });
+                let recently_told = since.is_some_and(|t| ep.started.saturating_sub(t) < self.cfg.unprompted_gap_ms);
                 let unprompted = out.first_pass && !recently_told;
                 st.checks += 1;
                 st.level = st.level.max(3);
@@ -603,6 +846,8 @@ impl Engine {
             .graph
             .parents(kc)
             .iter()
+            // A prerequisite that is set aside is not asked about.
+            .filter(|&&(p, _)| !state.kcs[p].aside)
             .map(|&(p, w)| {
                 let st = &state.kcs[p];
                 // An inferred KC may never have been known at all.
@@ -647,11 +892,18 @@ impl Engine {
         self.cfg.tell_first_when_unknown && state.kcs[kc].belief.is_some_and(|b| b <= self.cfg.diag.lo)
     }
 
-    /// Whether `kc`'s prerequisites are in place for it to be introduced.
+    /// Whether `kc`'s prerequisites are in place for it to be introduced. A
+    /// prerequisite that is set aside will not be taught, so it does not hold
+    /// up what depends on it: its own prerequisites stand in for it.
     pub fn ready(&self, state: &State, kc: Kc) -> bool {
         self.graph.parents(kc).iter().all(|&(p, _)| {
             let st = &state.kcs[p];
-            st.mem.is_some() && (st.level >= 3 || st.inferred)
+            (st.mem.is_some() && (st.level >= 3 || st.inferred)) || (st.aside && self.ready(state, p))
         })
+    }
+
+    /// The prerequisites of `kc` that are in the plan.
+    pub fn planned_parents(&self, state: &State, kc: Kc) -> Vec<Kc> {
+        self.graph.parents(kc).iter().map(|&(p, _)| p).filter(|&p| !state.kcs[p].aside).collect()
     }
 }

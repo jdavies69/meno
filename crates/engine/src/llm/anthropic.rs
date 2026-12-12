@@ -30,22 +30,22 @@ impl Anthropic {
 
     /// `model` and `base` fall back to the defaults when absent or blank.
     pub fn new(key: &str, model: Option<&str>, fallbacks: bool, base: Option<&str>) -> Self {
+        Self::with_timeout(key, model, fallbacks, base, super::MODEL_TIMEOUT)
+    }
+
+    pub fn with_timeout(key: &str, model: Option<&str>, fallbacks: bool, base: Option<&str>, timeout: Duration) -> Self {
         let pick = |v: Option<&str>, default: &str| v.map(str::trim).filter(|v| !v.is_empty()).unwrap_or(default).to_string();
         let url = format!("{}/v1/messages", pick(base, DEFAULT_BASE).trim_end_matches('/'));
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .timeout_global(Some(Duration::from_secs(600)))
-            .http_status_as_error(false)
-            .build()
-            .into();
+        let agent = super::http_agent(timeout);
         Self { url, key: key.trim().to_string(), model: pick(model, DEFAULT_MODEL), fallbacks, agent }
     }
 
-    /// Reading a long source and building a graph is the one hard job; the
-    /// other roles are short and are called once per question.
+    /// Allow more reasoning for a long source or a multi-scene lesson.
     fn effort(role: Role) -> &'static str {
         match role {
-            Role::Extractor => "high",
-            Role::Primer | Role::Prober | Role::Grader => "medium",
+            Role::Extractor | Role::Video => "high",
+            Role::Primer | Role::Prober | Role::Grader | Role::Explainer | Role::VideoAsk => "medium",
+            Role::Scoper | Role::Sorter => "low",
         }
     }
 

@@ -1,0 +1,48 @@
+quorum-intersection
+How many ballots elect a leader among seven members?|4|3|5|7
+Nine members split into groups of six and three. Which group can elect alone?|Only the six|Only the three|Both groups|Neither group
+Two candidates claim five votes apiece among eight members. How many voters at minimum appear twice?|Two voters|One voter|Three voters|Zero voters
+An even cluster of ten lowers its threshold to five. What new failure becomes possible?|Disjoint winners in one round|No partition can elect|Every ballot must be duplicated|Leaders must have identical logs
+Four of eleven servers fail. How many of the survivors must vote together to win?|Six of seven|Four of seven|All seven|Five of seven
+A node backed X before rebooting. Y now needs its ballot in that election. What preserves safety?|Retain the vote across restarts|Forget votes at boot|Use the faster candidate|Prefer the larger log
+Three isolated sites have four machines each. What is the smallest winning coalition of sites?|Any two sites|All three sites|One site|No possible coalition
+term-numbers
+Which value orders election rounds?|Term counter|Machine ID|Log length|Heartbeat interval
+A candidate at 8 receives a valid message at 10. What does it become?|Follower at 10|Leader at 10|Candidate at 9|Follower at 8
+A leader at 12 sees replies marked 11 then 14. What is its final state?|Follower in 14|Leader in 12|Follower in 11|Candidate in 13
+A deposed primary reconnects with a faster wall clock but an older round. Which evidence prevails?|The newer round on the wire|The latest local timestamp|The longest uptime|The earliest election
+A delayed packet arrives at a replica in round 20 from round 18. What happens to the local counter?|It stays at 20|It drops to 18|It jumps to 21|It resets to zero
+A primary receives a newer round on a rejected append response. Which action is appropriate?|Relinquish leadership immediately|Ignore failed replies|Wait for a quorum of replies|Resend with the old counter
+A candidate gets an older vote response after moving to round 17. What may it count toward victory?|Only grants for round 17|Every recent grant|Only the old grant|Any round since boot
+split-vote-prevention
+What helps stagger campaign starts?|Independent random delays|Synchronized clocks|Fixed node ranks|Longer log entries
+Five machines restart with identical timer seeds. What risk increases?|Simultaneous candidacies|Duplicate log indices|Unbounded term sizes|Missing commit records
+One timer expires far before its peers. How can a second campaign be prevented?|Win and send heartbeats promptly|Stop accepting vote requests|Wait for every timer to expire|Choose the next term in advance
+Network delay now exceeds the entire timer spread. Why might elections still collide?|Votes arrive after rivals start|Terms stop increasing|A majority becomes unnecessary|Leaders cannot send messages
+Two campaigns end in a tie. What should change for the next round?|Draw fresh delays independently|Assign victory by lowest ID|Reuse the identical deadline|Allow each voter two ballots
+A team narrows the range to one millisecond on a slow link. What is lost?|Time for an early bid to succeed|The majority requirement|Durability of vote records|The ability to detect stale terms
+All nodes share a random deadline from a coordinator. Which property is missing?|Variation between peers|A bounded timer|A common round number|An elected coordinator
+log-matching
+Which pair identifies a matching record across replicas?|Position and election round|Clock time and machine ID|Command size and checksum|Leader ID and timeout
+Two replicas match at slot 9. How far back must their histories agree?|Through slot 9 from the start|Only at slot 9|Only at slots 8 and 9|Through all future slots
+An append names predecessor 13 in round 4. Slot 13 locally belongs to round 5. How should the receiver respond?|Reject the append|Accept the new suffix|Erase the entire log|Commit slot 13
+Two logs contain the same command at offset 6 but from different elections. What follows about earlier records?|No shared prefix is guaranteed|All earlier records coincide|Both histories are committed|Only offset 5 must match
+Slots 4 and 8 match on both replicas. Can slot 7 hold different commands under Raft?|No, the later match rules it out|Yes, intervening slots are free|Yes, if the leaders differ|Only if slot 4 was committed
+The receiver lacks the predecessor named by a new batch. What does the sender need to find?|An earlier matching boundary|A faster election timer|A later commit index|A different voting majority
+A pair of replicas agrees through entry 20. Which claim about entry 21 is safe?|It may differ or be absent|It is necessarily committed|It has the same command|It must exist on both
+leader-completeness
+What should a voter compare before supporting a candidate?|Log freshness|Uptime|Network latency|Server rank
+X ends at round 7 slot 8 and Y at round 6 slot 14. Whose history ranks higher?|X despite fewer entries|Y because it is longer|They are tied|Neither can be compared
+A voter ends at 5 and index 12. A candidate ends at 5 and index 11. How does the log check go?|Refuse the shorter history|Accept the equal round|Decide by server ID|Ignore the last entry
+A long history lacks a committed update from a newer round. Why can length alone be unsafe?|It can favor stale entries|It always excludes old leaders|It prevents any majority|It duplicates every command
+Both histories end in round 9 at slot 22. What does the freshness test alone decide?|The candidate passes this test|The voter must reject|The candidate wins outright|The election must restart
+A voter has 40 records ending at 8. A challenger has 41 ending at 7. What blocks the challenger?|Its last round is older|The extra record is forbidden|It has no heartbeat|The voter is shorter
+Why must a winning campaign encounter a voter from an earlier commit quorum?|Both groups exceed half the membership|All ballots are broadcast twice|Candidates always contact everyone|Only former leaders may vote
+commit-current-term
+Which entries can a leader commit directly by replica count?|Entries from its own round|Only inherited entries|Only the oldest entry|Any uncommitted entry
+A majority stores an inherited record. What can a new primary conclude from that count alone?|Direct commitment is unsafe|The record is final|Another vote is mandatory|The record must be deleted
+A fresh entry reaches a majority behind two older ones. Which entries become committed together?|All three in the prefix|Only the newest one|Only the inherited pair|Only the first one
+An older value sits on three of five replicas after a leadership change. What risk remains without a fresh commit?|A later winner may overwrite it|Its position must be zero|It prevents all future votes|It changes the current term
+A primary has no client writes but wants to settle its prefix. What can it replicate?|A no-op from this election|An old command with its old term|A longer election timeout|The last vote request
+Four of seven machines hold a new entry but just three hold the next. Where can the commit boundary move?|Through the first new entry|Through both new entries|Only through the older prefix|Nowhere until all seven agree
+A successor inherits a replicated suffix with no proof of finality. Which evidence resolves it?|A majority for a new trailing record|An extra copy of the old suffix|The former leader reconnecting|Elapsed time since the election

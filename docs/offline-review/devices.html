@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Meno • Two-device acceptance sheet • v150</title>
+<style>
+:root{color-scheme:light dark;--fg:var(--foreground,#202f36);--soft:var(--muted-foreground,#52646c);--line:var(--border,#c7d4d7);--sea:#12695d;--tint:#eaf5f0;--warn:#923f20;--wash:#fff1e8}
+@media(prefers-color-scheme:dark){:root{--fg:var(--foreground,#eff4f4);--soft:var(--muted-foreground,#b7c6cd);--line:var(--border,#42535b);--sea:#83dfc5;--tint:#16372e;--warn:#ffc09c;--wash:#41291e}}
+body{font:15px/1.47 var(--font-sans,system-ui);margin:0 auto;max-width:720px;color:var(--fg);overflow-wrap:anywhere}
+h1,h2,h3,p,ul,ol,pre{margin:0 0 10px}h1{font-size:1.57rem;line-height:1.17;letter-spacing:-.035em}h2{font-size:1.18rem;line-height:1.25}h3{font-size:1rem}ol,ul{padding-left:21px}li{margin:5px 0}small,.sub,footer{color:var(--soft);font-size:13px}b,strong{font-weight:650}
+article,footer{padding:16px 0;border-top:1px solid var(--line)}header{padding:12px 0}
+aside,pre{border-radius:var(--radius,10px);background:var(--tint);padding:16px;margin:10px 0}aside:last-child{margin-bottom:0}.stop{color:var(--warn);background:var(--wash)}
+nav{display:flex;gap:7px;flex-wrap:wrap;margin-top:11px}a{color:var(--sea);font-weight:600;text-underline-offset:3px}nav a{padding:8px 3px}
+pre,code,output{font: 0.94em/1.45 var(--font-mono,ui-monospace,monospace);white-space:pre-wrap;overflow-wrap:anywhere}
+label{display:block;font-weight:600}button,input,select{font:inherit;min-height:44px;border:1px solid var(--line);border-radius:8px;padding:5px 9px;background:transparent;color:inherit;box-sizing:border-box;max-width:100%}select{width:100%;font-weight:550;font-size:16px;background-color:Canvas;color:CanvasText}button{cursor:pointer;color:var(--sea);font-weight:650}button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--sea);outline-offset:2px}
+.slot{display:grid;grid-template-columns:minmax(0,1fr) 138px;align-items:center;gap:10px;padding:7px 0;border-top:1px dashed var(--line)}.slot label{font-size:14px}.slot select[data-s="1"]{color:var(--sea);border-color:var(--sea)}.slot select[data-s="2"],.slot select[data-s="3"]{color:var(--warn);border-color:var(--warn)}
+.blank{display:none}.tag{display:inline-block;font-size:13px;color:var(--sea);background:var(--tint);border-radius:5px;padding:3px 7px;margin:0 0 8px}
+#resume input{font-size:16px;width:100%;font-family:monospace;margin:6px 0}#resume button{margin:5px 4px 5px 0}output{display:block;user-select:all;letter-spacing:.04em;font-size:16px}#notice{color:var(--warn)}.status{font-size:14px;font-weight:650;margin-top:10px}summary{cursor:pointer;color:var(--sea);font-weight:650;padding:8px 0}
+@media(max-width:340px){.slot{grid-template-columns:1fr}}
+@media print{
+@page{margin:13mm}body{color:black;font:10.5pt/1.32 system-ui;max-width:none}article,header,footer{padding:6pt 0}h1{font-size:17pt}h2{font-size:13pt}a,.sub,small,footer{color:#333}nav,select,button,input,output,.screen,#resume{display:none!important}.blank{display:block}.slot{grid-template-columns:1fr 42%;break-inside:avoid;padding:4pt 0}.slot label{font-size:10pt}aside,pre{border:1px solid #aaa;padding:7pt;color:black!important;background:none!important;break-inside:avoid}li,h2,h3,p{break-inside:avoid}h2,h3{break-after:avoid}.tag{color:black;background:none;padding:0}p,ul,ol,pre{margin-bottom:5pt}.paper{border-bottom:1px solid #666;min-height:15pt}footer{break-inside:avoid}}
+</style>
+<header>
+<span class="tag">Meno v150 · Mac + iPad</span>
+<h1>Did both devices get my work?</h1>
+<p>One fictional lesson. One clear receipt. Two offline grades for the same question. Keep this sheet beside both devices.</p>
+<div class="screen"><div class="status" id="status" aria-live="polite">Hardware results pending</div>
+<nav><a href="#ready">Preflight</a><a href="#pass">Sync steps</a><a href="#compare">Compare</a><a href="#resume">Resume / print</a></nav></div>
+<p class="blank">Blank hardware record · Mark each row Match, Blocked or Mismatch. Empty means pending. Date ________ Mac OS/build ________ iPadOS/build ________</p>
+<noscript>Hardware pending. Use the browser’s Print command for an unfilled paper sheet. Interactive recording requires local JavaScript.</noscript>
+</header>
+
+<article id="proof"><h2>Four different checks</h2>
+<p><b>Linked</b> · This library remembers an account. A transfer could still have stopped.</p>
+<p><b>Completed</b> · This device has a new success time and nothing queued locally. The other device could still be offline.</p>
+<p><b>Received</b> · The untouched iPad can show the Mac’s submitted answer and level before its first attempt.</p>
+<p><b>Converged</b> · After both reconnect, each shows the same active grade, the same alternate version and only one additional answered question.</p>
+</article>
+<article id="ready"><h2>Before either device connects</h2>
+<aside class="stop"><b>Stop unless separately authorized.</b> This sheet grants no permission to connect. Use only pre-provisioned test devices and disposable libraries. Never enter an account, password, token, personal note or private path here. If prompted to sign in or if the data or account is unfamiliar, stop before confirming.</aside>
+<ul>
+<li>Have the trial owner verify matching frozen v150 engine and bindings, provisioned macOS 14+ build (<code>MENO_CLOUDKIT=1</code>) and iPadOS 17+ device build. Both must already use the same dedicated test identity, team, empty private development zone <code>MenoHistoryV1</code> in <code>iCloud.app.meno.Meno</code> and V1 schema. Require the private MenoRevision record type with its history asset. No personal or production environment. A different Mac bundle ID alone cannot isolate the database.</li>
+<li>Use a clean Mac test user and a clean iPad, one Meno window each. No demo, automated reviewer or ordinary ad hoc Mac build. Allow ample temporary space beyond the 16 MiB reserve and use a controlled network that can isolate each device independently. If “Sync requires a build signed for CloudKit” appears, stop. Each transfer is manual.</li>
+<li>On each device open <b>Settings → iCloud &amp; recovery</b>. Expect <b>Set up iCloud</b>, zero active, archived and transcript entries, zero source bytes, no pending versions, no earlier copies or completed sync. A blank local library cannot prove the remote zone is empty.</li>
+</ul>
+<div class="slot"><label for="row1">Clean, authorized pair confirmed</label><span class="blank paper"></span></div>
+<p><b>Mac</b> · Lower-left gear or ⌘, opens Settings. Use the Meno wordmark or ⌘3 for Courses, ⌘2 for Skill map and ⌘1 for Study.</p>
+<p><b>iPad</b> · Top gear opens Settings. Study, Skill map and Courses sit along the bottom, or on the left at widths of at least 960 pt outside accessibility sizes. At large type the tab names remain accessibility labels.</p>
+<p>On <b>both</b>, in Settings → Model connection turn on <b>Use the offline tutor for all courses</b>. In Preferences → Answering enable <b>Ask how sure I am (1–5) with each answer</b> and turn off <b>Multiple choice: pick from four answers</b>. Choose Done. Keep <b>Deeper understanding</b>. Once a course exists, inspect its More menu on Mac or Goal on iPad.</p>
+<div class="slot"><label for="row2">Offline tutor on both · written answers</label><span class="blank paper"></span></div>
+</article>
+
+<article id="pass"><h2>Use this sequence for each pass</h2>
+<ol>
+<li>Finish work first. An unsent answer, selected choice, draft offer or busy task can block review. Do not clear anything valuable. Open <b>Settings → iCloud &amp; recovery</b>. Note this device’s previous completion stamp and pending count privately.</li>
+<li>Choose <b>Review iCloud sync</b>. The first review says <b>Current iCloud account available</b>. Later reviews say <b>Linked iCloud account verified</b>. Neither verifies that the other device received anything. Have the trial owner confirm the intended test identity without recording it.</li>
+<li>On the first Mac review try <b>Cancel</b> once. Expect “Review cancelled. Nothing transferred.” Review again. Confirm only the expected scope with <b>Confirm and sync entire library</b>.</li>
+<li>Wait for controls to return. Reopen Settings. Require <b>Linked library</b>, a fresh <b>Last completed sync</b> on this device, <b>No pending local versions</b> and no unconfirmed warning. Leave several seconds between passes so the stamp can change. Plain “Synced” is hidden. The conflict notice later is expected.</li>
+</ol>
+<p class="sub">Each Match on a pass row means all four final observations. Compare timestamps only to that device’s previous reading. A linked database can have zero completed passes. Zero pending means no known local versions awaiting upload. Unseen remote work may still exist.</p>
+<aside class="stop"><b>Whole library, both ways.</b> Includes sources, saved questions, conversations, answers, grades, archives and recoverable deleted history. Each version can contain a full course. Size estimates exclude overhead and cannot predict downloads. There is no permanent cloud purge in v150. Deleting the course later can leave earlier versions recoverable. Credentials, tutor preferences, unsent drafts, local videos and safety copies stay local.</aside>
+<p class="blank">For each pass record its local stamp and pending count beside the result. Do not write account identifiers.</p>
+</article>
+
+<article><h2>1 · Make one grade on Mac</h2>
+<p>Only on Mac, in Courses paste the following two lines. Do not import the lesson again on iPad.</p>
+<pre>Q: Which tool spreads ink across the plate?
+A: A brayer</pre>
+<p>Choose <b>Review questions → Use → Create course · 1 selected</b>. Check the title <b>My study questions</b>. If Placement appears, choose <b>Skip placement</b> before answering. Placement hides marks. Wait for the ordinary written question.</p>
+<p>Within one minute of seeing the question enter <b>A brayer</b> exactly, select confidence <b>5</b> and press <b>Check</b>. Expect <b>Correct</b>, <b>Good</b>, level 0 → 3 and 1 of 1 lesson points. Stop on this result. Do not press Next question. An unrecognized answer can stay ungraded.</p>
+<div class="slot"><label for="row3">Mac · first mark and level 3</label><span class="blank paper"></span></div>
+<p>Before sending, expect one active, zero archived and pending history. Note the transcript count as <b>N</b>. A skipped placement may leave an unanswered transcript. Count actual answers separately.</p>
+<div class="slot"><label for="row4">M1 · cancel observed, then Mac pass</label><span class="blank paper"></span></div>
+<div class="slot"><label for="row5">P1 · first iPad pass, no local import</label><span class="blank paper"></span></div>
+</article>
+
+<article><h2>2 · Prove the answer arrived</h2>
+<p>On iPad check one active course and the same N transcripts. <b>Before answering anything there</b>, verify the received entry with a fresh copy. Use the same check on Mac for comparison.</p>
+<aside><b>Local evidence check</b><br>Settings → iCloud &amp; recovery → <b>Local safety copies…</b>. Leave <b>Include saved answer drafts</b> off. Choose <b>Save and verify a new copy</b> and require <b>Offline rehearsal verified</b>. Expand <b>Show private study details</b> privately. Compare <b>answered</b>, Corrections and the recent question and answer. Use a new copy at each checkpoint. <b>Check copy</b> only retests an earlier snapshot.</aside>
+<p>Both must show <b>1 answered · Corrections 0</b> and the brayer prompt followed by <b>A brayer</b>. Seeing the key in a source passage proves nothing. On iPad open Skill map, select the only concept and compare <b>Mastery</b> at level 3 of 5 and <b>Next review</b> with Mac. Times are rounded. A received grade need not redisplay its original result screen.</p>
+<div class="slot"><label for="row6">P1 · actual answer and level received</label><span class="blank paper"></span></div>
+<p class="sub">Copies contain readable source and study history. They are local, excluded from iCloud backup and unencrypted by Meno. Keep them on the disposable devices. Use the printed form instead of taking screenshots.</p>
+</article>
+
+<article><h2>3 · Share the exact open question</h2>
+<p>On <b>iPad only</b>, in Skill map choose <b>Practice</b> once. Leave the brayer prompt blank. Do not type or select confidence yet. The iPad should have a pending version and N + 1 transcripts. Send this open question, then pull it on Mac.</p>
+<div class="slot"><label for="row7">P2 · iPad sent the unanswered probe</label><span class="blank paper"></span></div>
+<div class="slot"><label for="row8">M2 · Mac pulled the probe</label><span class="blank paper"></span></div>
+<p>On both devices open <b>Recover a copy offline</b> below the sync controls. It expands on Mac and opens a separate view on iPad. Compare the eight-character digest prefix at the end of the Last activity line on <b>Current local version</b>, goal and event count. Call this event count <b>E</b>. Verify N + 1 transcripts and no pending edits on both. On iPad use <b>Back to iCloud</b>.</p>
+<p>Choose Done. On Mac go to Study → <b>Resume synced course</b> when offered. Courses → <b>Resume</b> for the active course or <b>Open</b> otherwise also leads to study. The iPad should still have the open prompt. <b>Never press Practice independently on Mac.</b> Identical words alone cannot prove a shared issuance. If opening creates another pending version, pause and investigate.</p>
+<div class="slot"><label for="row9">Same current prefix, E and blank prompt</label><span class="blank paper"></span></div>
+<p class="blank paper">Shared prefix ________ E ____ N ____</p>
+</article>
+
+<article><h2>4 · Grade the same question offline</h2>
+<p>Disconnect both test devices. Check Ethernet, Wi-Fi, cellular and hotspots. Airplane mode alone may leave Wi-Fi on. Keep the offline tutor on. Use the waiting prompt on each device exactly once.</p>
+<aside><b>Mac first</b> · Within a minute of displaying the resumed question, enter <b>A brayer</b>, confidence <b>5</b>, Check. Expect Correct, Good, level 3 → 4.<br><br><b>iPad</b> · Enter <b>A brayer</b>, confidence <b>1</b>, Check. Expect Correct, Hard, level 3 → 3. Low confidence can lower the rating while the answer stays correct.</aside>
+<p>Record both live results before navigating away. Expect 1 of 1 on each. Do not advance. If both rate Hard, elapsed time may have removed the distinction. Mark Blocked and stop. Never add a replacement attempt.</p>
+<p>Each device should still show Linked library and the previous completion stamp, now with pending work. Verify N + 1 transcript entries, including the filled question. Make fresh local copies while offline. Each should show 2 answered and zero corrections. Check the two identical question and answer pairs.</p>
+<div class="slot"><label for="row10">Mac offline · Good, level 4, pending</label><span class="blank paper"></span></div>
+<div class="slot"><label for="row11">iPad offline · Hard, level 3, pending</label><span class="blank paper"></span></div>
+<p class="blank paper">Mac rating / next review _________ iPad _________</p>
+</article>
+
+<article><h2>5 · Bring one device back at a time</h2>
+<p>Keep study idle. Follow the pass steps each time. Connect only Mac first. After M3 note its current version prefix. The disconnected tablet must still have its own pending work.</p>
+<div class="slot"><label for="row12">M3 · Mac completed, iPad still pending</label><span class="blank paper"></span></div>
+<p>Reconnect iPad. Let it receive the Mac branch and send its own in P3. Watch for <b>“Synced. Some edits conflicted. Earlier versions are available below.”</b> Check Mac again with M4 to retrieve the other grade. Finish with P4 on iPad. The conflict can remain visible after successful passes.</p>
+<div class="slot"><label for="row13">P3 · iPad pass and conflict observed</label><span class="blank paper"></span></div>
+<div class="slot"><label for="row14">M4 · Mac pass and conflict observed</label><span class="blank paper"></span></div>
+<div class="slot"><label for="row15">P4 · quiet iPad pass</label><span class="blank paper"></span></div>
+<aside class="stop"><b>If interrupted</b> · Cancel review stops the account check. Stop sync can leave the link, imports and uploads in place. “Previous transfer unconfirmed. Review to resume.” or “Sync incomplete.” leaves that pass unproved. Preserve local evidence. After connectivity or space is restored, review and confirm again on that same authorized pair. For “Different iCloud account.”, unexpected data or a sign-in request, stop and refer to the trial owner. Never reset, delete or switch accounts as a repair.</aside>
+</article>
+
+<article id="compare"><h2>6 · Compare side by side</h2>
+<p>If a prefix is ambiguous, mark Blocked. Allow one extra Mac then iPad pass without edits if delivery appears delayed. Record the delay. If still different, stop. Keep both histories intact. </p>
+<ol>
+<li>Both show one active, zero archived, N + 1 transcript entries, zero pending and fresh completion stamps. The shared E-event version should remain as an <b>Earlier version</b>.</li>
+<li>In Recover a copy offline compare <b>Current local version</b> on each. Same eight characters, goal and E + 1 events. Find a distinct <b>Conflicting edits</b> entry, also E + 1, with the same alternate prefix on both devices. M3’s prefix should be one of the pair. Compare by label, never by row position. A missing alternate or E + 2 active events fails this exercise.</li>
+<li>Use fresh safety copies. Each active history has <b>2 answered</b>, zero corrections and the same two submitted pairs. Three answers would count the shared question twice. In Skill map compare the same concept and Mastery. Expect level 4 on both if M3 is current, otherwise 3 on both. Compare Next review allowing for rounding and local clock differences.</li>
+</ol>
+<div class="slot"><label for="row16">Same current version and E + 1</label><span class="blank paper"></span></div>
+<div class="slot"><label for="row17">Same distinct alternate and E + 1</label><span class="blank paper"></span></div>
+<div class="slot"><label for="row18">Two answers each · matching active progress</label><span class="blank paper"></span></div>
+<p class="blank paper">M3 ________ Current ________ Alternate ________</p>
+<p class="blank paper">Level ____ Next review M ______ P ______ Retry ______</p>
+<p><b>Why either can win</b> · v150 compares branch event counts, then the full revision digest on a tie. Neither the higher rating nor the later clock gets priority. The second grade remains recoverable. <b>Review version → Cancel</b> inspects metadata. Avoid <b>Recover copy</b> during this trial. It creates another course eligible for future sync. Archiving it also changes history.</p>
+<p>Once both passes are idle, disconnect both devices again. Close and reopen Meno offline. Recheck the active level, both version prefixes and saved completion stamps. Avoid starting another question. If startup issues a new prompt and creates pending work, record that separately and leave the restart check blocked.</p>
+<div class="slot"><label for="row19">Both reopened offline with the same evidence</label><span class="blank paper"></span></div>
+<p><b>Decision</b> · All rows must match to report visible convergence for this trial. Blocked means insufficient proof. Mismatch means a contrary observation. A pass with a retained alternate is expected here. It does not establish a conflict-free library or byte-for-byte identity.</p>
+</article>
+
+<article><h2>Evidence you can lose</h2>
+<p>Capture the live rating and the before-and-after stamps on paper as you go. A later sync can replace the result view and the last-success time. This UI has no per-device delivery ledger, exact attempt timer, full revision digest or reliable author attribution. A short prefix can collide. The latest three submitted answers in a safety check cannot reconstruct those observations. Never infer receipt order from Last activity.</p>
+<p>Unsubmitted typing cannot be retrieved from the other device. A changed question can retire its draft. The safety check rehearses a separate offline library. It does not roll back iCloud. Leave test data under the trial owner’s existing retention plan.</p>
+</article>
+
+<article id="resume" class="screen"><h2>Resume or print a blank sheet</h2>
+<p>No autosave. Open this file in a browser with local JavaScript for interactive controls. Before closing, write down this status-only code. It contains one selection per row and a typo check. Keep the separate paper comparisons. The code cannot prove a result or restore Meno data.</p>
+<output id="code" aria-label="Current worksheet code"></output>
+<p>To resume, open a blank sheet and enter the digits. Recheck isolation and the last observed versions first. If evidence is missing, mark Blocked. Do not repeat a grade.</p>
+<label for="entry">Earlier worksheet code</label>
+<input id="entry" type="text" autocomplete="off" inputmode="numeric" maxlength="50" spellcheck="false">
+<button id="restore">Resume on blank sheet</button><button id="print">Print unfilled record</button>
+<p id="notice" role="status"></p><a href="#ready">Back to preflight</a>
+</article>
+<footer><h3>Observed on host</h3>
+<p>Earlier Mac normal and split review logs exercised a larger printmaking packet, grading, reopen and peer merge. The split result showed the brayer answer, Correct, Good and 0 → 3. Separate host runs verified a local safety rehearsal and interrupted mock transfers. Frozen Rust logs show two versions retained for competing answers to one open question and an equal-time conflict.</p>
+<h3>Still to test on hardware</h3>
+<p>Every row above. The single-card confidence split is a prediction from the rating and replay rules. No paired hardware, signed transport, iPad layout, real delivery timing or native restart result is asserted here.</p>
+<p>Source trail · MenoUI · RootView, SettingsView, QuestionReview, StudyView, SkillMapView, AppModel, LibraryEnrollment, CloudHistory, RecoveryList and LocalSafety. Rust · core evidence/state, engine controller/sync/delta and FFI sync. Host logs · cards normal/split, enroll test-final, vault verified, clock final/sync.</p>
+<p>Frozen 150-file manifest · SHA-256<br><code>6517083750ef9a0d0baf0ee1c0ef5f356e38709cdaa749e67d2905d154128c2c</code></p>
+</footer>
+<script>
+'use strict';
+const byId=id=>document.getElementById(id);
+const fields=Array.from(document.querySelectorAll('.slot label'),label=>{
+ const field=document.createElement('select');
+ field.id=label.htmlFor;
+ field.autocomplete='off';
+ for(const name of ['Pending','Match','Blocked','Mismatch'])field.add(new Option(name));
+ label.parentElement.appendChild(field);
+ field.selectedIndex=0;
+ field.addEventListener('change',()=>{byId('notice').textContent='';update()});
+ return field;
+});
+function encode(digits){
+ const prefix='150'+digits;
+ let sum=0;
+ for(const digit of prefix)sum=(sum*10+Number(digit))%997;
+ return prefix+String(sum).padStart(3,'0');
+}
+function decode(code,count){
+ const digits=code.slice(3,-3);
+ return digits.length===count && /^[0-3]+$/.test(digits) && encode(digits)===code ? digits : null;
+}
+function update(){
+ const totals=[0,0,0,0];
+ let digits='';
+ for(const field of fields){
+  const n=field.selectedIndex;
+  totals[n]++;
+  digits+=n;
+  field.dataset.s=n;
+ }
+ const status=byId('status');
+ status.textContent='Hardware record · '+totals[0]+' pending · '+totals[1]+' match · '+totals[2]+' blocked · '+totals[3]+' mismatch';
+ if(totals[2]+totals[3])status.textContent+=' · Stop and review';
+ byId('code').textContent=encode(digits);
+}
+byId('restore').onclick=()=>{
+ const entry=byId('entry'),notice=byId('notice');
+ if(fields.some(f=>f.selectedIndex!==0)){notice.textContent='This sheet already has marks. Open a blank copy to resume.';return}
+ const digits=decode(entry.value.trim(),fields.length);
+ if(!digits){notice.textContent='Check the digits. No rows changed.';return}
+ fields.forEach((f,i)=>f.selectedIndex=Number(digits[i]));
+ entry.value='';
+ update();
+ notice.textContent='Selections restored. Verify the paper evidence before continuing.';
+};
+byId('print').onclick=()=>window.print();
+update();
+</script>
+</html>

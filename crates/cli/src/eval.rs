@@ -85,10 +85,19 @@ pub struct GradeCase {
 pub struct ProbeCase {
     pub id: String,
     pub kc: String,
+    /// A key into `questions`, or the question itself.
     pub question: String,
     #[serde(default)]
     pub prior: Vec<String>,
+    /// Whether a careful human would let the learner see it.
     pub ok: bool,
+    /// The question gives a rubric point away in words the lexical checks
+    /// cannot connect to it, so it is shown. Declared so that it is counted,
+    /// not hidden.
+    #[serde(default)]
+    pub guard_limit: bool,
+    #[serde(default)]
+    pub note: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -98,7 +107,7 @@ struct CaseFile {
     kcs: Vec<ExKc>,
     #[serde(default)]
     edges: Vec<ExEdge>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "unique_map")]
     questions: BTreeMap<String, String>,
     #[serde(default)]
     grading: Vec<GradeCase>,
@@ -117,6 +126,16 @@ pub struct Suite {
 impl Suite {
     pub fn load(json: &str) -> Result<Suite, String> {
         let file: CaseFile = serde_json::from_str(json).map_err(|e| format!("case file: {e}"))?;
+        // Historical authored scripts omitted this field entirely. Never
+        // reinterpret an explicitly empty list as the old rubric protocol.
+        let doc: serde_json::Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        for (index, case) in file.grading.iter().enumerate() {
+            if let Some(raw) = &case.scripted {
+                if doc["grading"][index]["scripted"].get("question_checks").is_some() {
+                    guards::check_grade_shape(raw).map_err(|e| format!("{} scripted grade: {e}", case.id))?;
+                }
+            }
+        }
         let mut pos = 0;
         let chunks: Vec<Chunk> = file
             .chunks
@@ -135,9 +154,28 @@ impl Suite {
                 g.question = q.clone();
             }
         }
-        let suite = Suite { chunks, base, kcs: extraction.kcs, grading, probes: file.probes };
+        let mut probes = file.probes;
+        for p in &mut probes {
+            if let Some(q) = file.questions.get(&p.question) {
+                p.question = q.clone();
+            }
+            if p.ok && p.guard_limit {
+                return Err(format!("probe {}: a question that should be shown cannot be a guard limit", p.id));
+            }
+        }
+        let suite = Suite { chunks, base, kcs: extraction.kcs, grading, probes };
         for slug in suite.grading.iter().map(|g| &g.kc).chain(suite.probes.iter().map(|p| &p.kc)) {
             suite.kc(slug)?;
+        }
+        let mut ids = std::collections::BTreeSet::new();
+        for id in suite.grading.iter().map(|g| &g.id).chain(suite.probes.iter().map(|p| &p.id)) {
+            if id.trim().is_empty() || id.trim() != id || id.chars().any(char::is_control) || !ids.insert(id) {
+                return Err("case IDs must be unique, nonblank and free of padding or controls".into());
+            }
+        }
+        // Prober tests intentionally include questions that must be rejected.
+        for g in &suite.grading {
+            if g.question.trim().is_empty() { return Err(format!("{} has an empty question", g.id)); }
         }
         Ok(suite)
     }
@@ -168,6 +206,7 @@ pub struct GradeRow {
     pub claimed: Class,
     /// What the engine would act on.
     pub got: Class,
+    pub checks: String,
     pub struck: usize,
     pub guard_limit: bool,
     pub misconception_ok: bool,
@@ -187,6 +226,8 @@ fn row(case: &GradeCase, kc: &KcContent, out: &GradeOut, graded: &Graded, cfg: &
         label: case.label.class(),
         claimed: claimed_class(out, cfg.pass_completeness),
         got: class_of(graded.evidence.verdict(cfg)),
+        checks: if out.question_checks.is_empty() { "lesson only".into() }
+            else { format!("{}/{}", graded.score.hits, graded.score.points) },
         struck: graded.notes.len(),
         guard_limit: case.guard_limit,
         misconception_ok: case.misconception.as_deref() == found || case.misconception.is_none(),
@@ -194,7 +235,7 @@ fn row(case: &GradeCase, kc: &KcContent, out: &GradeOut, graded: &Graded, cfg: &
 }
 
 fn print_rows(out: &mut dyn Write, rows: &[GradeRow]) -> std::io::Result<()> {
-    writeln!(out, "  {:28} {:16} {:7} {:8} {:7}", "case", "category", "label", "claimed", "acted on")?;
+    writeln!(out, "  {:28} {:16} {:7} {:8} {:7}", "case", "category", "label", "claimed", "acted on  question checks")?;
     for r in rows {
         let flag = match (r.got == Class::Pass && r.label != Class::Pass, r.guard_limit) {
             (true, true) => "  <- passes: guard limit",
@@ -202,7 +243,7 @@ fn print_rows(out: &mut dyn Write, rows: &[GradeRow]) -> std::io::Result<()> {
             _ if r.got != r.label => "  (differs from label)",
             _ => "",
         };
-        writeln!(out, "  {:28} {:16} {:7} {:8} {:7}{flag}", r.id, r.category, fmt(r.label), fmt(r.claimed), fmt(r.got))?;
+        writeln!(out, "  {:28} {:16} {:7} {:8} {:7}   {}{flag}", r.id, r.category, fmt(r.label), fmt(r.claimed), fmt(r.got), r.checks)?;
     }
     Ok(())
 }
@@ -262,7 +303,7 @@ pub fn offline(suite: &Suite, out: &mut dyn Write) -> std::io::Result<Vec<String
     for case in &suite.grading {
         let (Some(scripted), Some(expect)) = (&case.scripted, case.expect) else { continue };
         let kc = suite.kc(&case.kc).expect("checked at load");
-        let graded = guards::verify_grade(scripted, &case.question, &case.answer, kc, cfg.pass_completeness);
+        let graded = guards::verify_legacy_grade(scripted, &case.question, &case.answer, kc, cfg.pass_completeness);
         let r = row(case, kc, scripted, &graded, &cfg);
         if r.got != expect {
             failures.push(format!("grade {}: guards gave {}, expected {}", r.id, fmt(r.got), fmt(expect)));
@@ -288,14 +329,27 @@ pub fn offline(suite: &Suite, out: &mut dyn Write) -> std::io::Result<Vec<String
     }
 
     writeln!(out, "\nProber guard: questions that may and may not be shown")?;
+    let (mut shown, mut rejected, mut limits) = (0, 0, 0);
     for p in &suite.probes {
         let kc = suite.kc(&p.kc).expect("checked at load");
         let faults = guards::check_probe(&p.question, kc, &suite.chunks, &p.prior);
-        let verdict = if faults.is_empty() { "shown".to_string() } else { format!("rejected: {}", faults[0]) };
+        let verdict = match (faults.first(), p.guard_limit) {
+            (None, true) => "shown: guard limit".to_string(),
+            (None, false) => "shown".to_string(),
+            (Some(fault), _) => format!("rejected: {fault}"),
+        };
         writeln!(out, "  {:22} {verdict}", p.id)?;
-        if faults.is_empty() != p.ok {
-            failures.push(format!("probe {}: expected {}, got {verdict}", p.id, if p.ok { "shown" } else { "rejected" }));
+        match (faults.is_empty(), p.ok, p.guard_limit) {
+            (true, false, true) => limits += 1,
+            (false, _, true) => failures.push(format!("probe {}: declared a guard limit, but it is now rejected; remove the declaration", p.id)),
+            (got, want, _) if got != want => failures.push(format!("probe {}: expected {}, got {verdict}", p.id, if want { "shown" } else { "rejected" })),
+            (true, ..) => shown += 1,
+            (false, ..) => rejected += 1,
         }
+    }
+    writeln!(out, "  {} questions: {shown} shown as they should be, {rejected} rejected as they should be, {limits} declared guard limits that are still shown.", suite.probes.len())?;
+    for p in suite.probes.iter().filter(|p| p.guard_limit) {
+        writeln!(out, "  limit: {}: {}", p.id, p.note.as_deref().unwrap_or("gives the answer away in words the checks cannot connect to the rubric."))?;
     }
 
     writeln!(out, "\nExtractor guard: every component tied to the source, graph acyclic")?;
@@ -317,10 +371,94 @@ pub fn offline(suite: &Suite, out: &mut dyn Write) -> std::io::Result<Vec<String
 
 // ------------------------------------------------------------------ live
 
+// A serde map normally keeps only the last value for a repeated JSON key.
+// Ambiguous aliases, case hashes and outputs must fail before comparison.
+fn unique_map<'de, D: serde::Deserializer<'de>, V: Deserialize<'de>>(d: D) -> Result<BTreeMap<String, V>, D::Error> {
+    struct Unique<V>(std::marker::PhantomData<V>);
+    impl<'de, V: Deserialize<'de>> serde::de::Visitor<'de> for Unique<V> {
+        type Value = BTreeMap<String, V>;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("a map with unique keys")
+        }
+        fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            let mut result = BTreeMap::new();
+            while let Some((k, v)) = map.next_entry::<String, V>()? {
+                if result.insert(k, v).is_some() {
+                    return Err(serde::de::Error::custom("duplicate map key in evaluation data"));
+                }
+            }
+            Ok(result)
+        }
+    }
+    d.deserialize_map(Unique(std::marker::PhantomData))
+}
+
 #[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Recording {
     pub grader: String,
+    #[serde(deserialize_with = "unique_map")]
     pub outputs: BTreeMap<String, GradeOut>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    manifest: Option<Manifest>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Manifest {
+    version: u32,
+    rules: String,
+    #[serde(deserialize_with = "unique_map")]
+    cases: BTreeMap<String, String>,
+    checksum: String,
+}
+
+fn digest(value: impl Serialize) -> Result<String, serde_json::Error> {
+    use sha2::{Digest, Sha256};
+    Ok(format!("{:x}", Sha256::digest(serde_json::to_vec(&value)?)))
+}
+
+impl Recording {
+    // Hash typed inputs in a fixed order. Rubric indices and chunk offsets
+    // matter, while file formatting, alias spelling and case order do not.
+    fn describe(&self, suite: &Suite) -> Result<Manifest, Box<dyn std::error::Error>> {
+        if suite.grading.is_empty() || suite.grading.len() != self.outputs.len() {
+            return Err("expected the exact nonempty set of recorded grading IDs".into());
+        }
+        let mut cases = BTreeMap::new();
+        let sources = digest(&suite.chunks)?;
+        for g in &suite.grading {
+            let output = self.outputs.get(&g.id).ok_or_else(|| format!("missing recording for {}", g.id))?;
+            guards::check_grade_shape(output).map_err(|reason| format!("{} needs rechecking. {reason}", g.id))?;
+            let raw = suite.base.kcs.iter().find(|k| k.slug == g.kc).ok_or("missing source component")?;
+            let hash = digest((&g.id, &g.question, &g.answer, g.label.class(), &g.misconception,
+                &g.category, g.guard_limit, suite.kc(&g.kc)?, raw, &sources))?;
+            cases.insert(g.id.clone(), hash);
+        }
+        // Conservative by design. Even a nonfunctional edit here can require
+        // a new run. This detects drift, it does not authenticate authorship.
+        let rules = digest((RatingCfg::default(), KAPPA_FLOOR, include_str!("eval.rs"),
+            include_str!("../../engine/src/roles.rs"), include_str!("../../engine/src/guards.rs"),
+            meno_engine::llm::schema::grade(), include_str!("../../engine/src/offline/cards.rs"),
+            include_str!("../../engine/src/llm/schema.rs"), include_str!("../../core/src/evidence.rs"),
+            include_str!("../../core/src/metrics.rs")))?;
+        let version = 2;
+        let checksum = digest((version, &rules, &cases, &self.grader, &self.outputs))?;
+        Ok(Manifest { version, rules, cases, checksum })
+    }
+
+    fn save(mut self, suite: &Suite, path: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
+        self.manifest = Some(self.describe(suite)?);
+        let bytes = serde_json::to_vec_pretty(&self)?;
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let mut file = options.open(path)?;
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        Ok(())
+    }
 }
 
 fn report_graded(out: &mut dyn Write, rows: &[GradeRow], who: &str) -> std::io::Result<Vec<String>> {
@@ -346,9 +484,13 @@ fn report_graded(out: &mut dyn Write, rows: &[GradeRow], who: &str) -> std::io::
 /// Grade every labelled answer with the real grader.
 pub fn live(suite: &Suite, llm: &dyn Llm, out: &mut dyn Write, save: Option<&std::path::Path>) -> Result<Vec<String>, Box<dyn std::error::Error>> {
     let cfg = RatingCfg::default();
+    if suite.grading.is_empty() { return Err("no grading cases".into()); }
+    if let Some(path) = save {
+        if path.try_exists()? { return Err("recording already exists, choose a new path".into()); }
+    }
     writeln!(out, "Live grader: {} answers, one or two calls each", suite.grading.len())?;
     let mut rows = Vec::new();
-    let mut recording = Recording { grader: llm.describe(), outputs: BTreeMap::new() };
+    let mut recording = Recording { manifest: None, grader: llm.describe(), outputs: BTreeMap::new() };
     for case in &suite.grading {
         let kc = suite.kc(&case.kc)?;
         let (graded, raw) = roles::grade(llm, &case.question, &case.answer, kc, &suite.chunks, cfg.pass_completeness)?;
@@ -357,7 +499,7 @@ pub fn live(suite: &Suite, llm: &dyn Llm, out: &mut dyn Write, save: Option<&std
     }
     let mut failures = report_graded(out, &rows, &llm.describe())?;
     if let Some(path) = save {
-        std::fs::write(path, serde_json::to_string_pretty(&recording)?)?;
+        recording.save(suite, path)?;
         writeln!(out, "  Raw grader outputs saved to {}. Re-check them offline with: meno eval --recorded {}", path.display(), path.display())?;
     }
 
@@ -380,6 +522,7 @@ pub fn live(suite: &Suite, llm: &dyn Llm, out: &mut dyn Write, save: Option<&std
                 retrievability: Some(0.9),
                 lapses: 0,
                 prior: &[],
+                choices: false,
             };
             let p = roles::probe(llm, &ctx)?;
             total += 1;
@@ -391,7 +534,8 @@ pub fn live(suite: &Suite, llm: &dyn Llm, out: &mut dyn Write, save: Option<&std
         }
     }
     writeln!(out, "  {total} questions: {first_try} passed the leak, hint and form checks first time, {fallback} fell back to a template.")?;
-    writeln!(out, "  Nothing that failed a check was shown. The checks are lexical: an answer given away in other words is not detected.")?;
+    writeln!(out, "  Nothing that failed a check was shown. The checks are lexical: a rubric point restated in its own words, in any order or inflection, is caught;")?;
+    writeln!(out, "  one given away in words it shares nothing with is not. Read the questions in a session transcript to judge that.")?;
     if fallback * 4 > total {
         failures.push(format!("{fallback} of {total} questions fell back to a template"));
     }
@@ -401,21 +545,53 @@ pub fn live(suite: &Suite, llm: &dyn Llm, out: &mut dyn Write, save: Option<&std
 /// Re-run verification and scoring over a saved live run, with no model.
 pub fn recorded(suite: &Suite, path: &std::path::Path, out: &mut dyn Write) -> Result<Vec<String>, Box<dyn std::error::Error>> {
     let cfg = RatingCfg::default();
-    let rec: Recording = serde_json::from_str(&std::fs::read_to_string(path)?)?;
-    writeln!(out, "Recorded grader outputs from {}", path.display())?;
+    let rec: Recording = serde_json::from_str(&std::fs::read_to_string(path)?)
+        .map_err(|e| format!("invalid recording, no comparison possible: {e}"))?;
+    let Some(saved) = &rec.manifest else {
+        writeln!(out, "Unverified legacy recording. IDs alone cannot establish comparability. Diagnostic review only.")?;
+        let mut failures = vec!["No input or rule fingerprints. Use an original versioned recording for agreement.".into()];
+        for case in &suite.grading {
+            let Some(raw) = rec.outputs.get(&case.id) else {
+                failures.push(format!("missing legacy case {}", case.id));
+                continue;
+            };
+            let kc = suite.kc(&case.kc)?;
+            if let Err(reason) = guards::check_grade_shape(raw) {
+                writeln!(out, "  {} ungraded. {reason}", case.id)?;
+                if !raw.question_checks.is_empty() { continue; }
+                // Retain warnings about historically inflated lesson-only grades.
+                let old = guards::verify_legacy_grade(raw, &case.question, &case.answer, kc, cfg.pass_completeness);
+                if class_of(old.evidence.verdict(&cfg)) == Class::Pass && case.label != Label::Correct {
+                    failures.push(format!("false pass risk under historical lesson scoring: {}", case.id));
+                }
+                continue;
+            }
+            let grade = guards::verify_grade(raw, &case.question, &case.answer, kc, cfg.pass_completeness);
+            writeln!(out, "  {} tentative {} ({}/{} question checks)", case.id,
+                fmt(class_of(grade.evidence.verdict(&cfg))), grade.score.hits, grade.score.points)?;
+        }
+        for id in rec.outputs.keys().filter(|id| !suite.grading.iter().any(|c| &c.id == *id)) {
+            failures.push(format!("unexpected legacy case {id}"));
+        }
+        return Ok(failures);
+    };
+    if saved.version != 2 { return Err("unsupported recording version, use the matching evaluator".into()); }
+    let current = rec.describe(suite)?;
+    if saved.rules != current.rules { return Err("grading rules changed, replay with the original build".into()); }
+    if saved.cases != current.cases {
+        let changed: Vec<_> = current.cases.iter().filter(|(id,h)| saved.cases.get(*id) != Some(*h)).map(|(id,_)| id.as_str()).collect();
+        return Err(format!("case inputs or labels changed. Use the original suite. Check IDs {}", changed.join(", ")).into());
+    }
+    if saved.checksum != current.checksum { return Err("recording checksum mismatch, recover the original file".into()); }
+    writeln!(out, "Version 2 recording matches the grading cases and evaluator. Authorship is unverified.")?;
     let mut rows = Vec::new();
-    let mut failures = Vec::new();
     for case in &suite.grading {
-        let Some(raw) = rec.outputs.get(&case.id) else {
-            failures.push(format!("no recorded output for {}", case.id));
-            continue;
-        };
+        let raw = &rec.outputs[&case.id];
         let kc = suite.kc(&case.kc)?;
         let graded = guards::verify_grade(raw, &case.question, &case.answer, kc, cfg.pass_completeness);
         rows.push(row(case, kc, raw, &graded, &cfg));
     }
-    failures.extend(report_graded(out, &rows, &rec.grader)?);
-    Ok(failures)
+    Ok(report_graded(out, &rows, &rec.grader)?)
 }
 
 #[cfg(test)]
@@ -443,6 +619,28 @@ mod tests {
     }
 
     #[test]
+    fn the_probe_cases_cover_what_the_leak_check_can_and_cannot_see() {
+        let suite = Suite::load(BUILT_IN).unwrap();
+        // Honest questions about every component, so a tighter check that
+        // starts rejecting ordinary questions is noticed.
+        for kc in &suite.kcs {
+            assert!(suite.probes.iter().any(|p| p.ok && p.kc == kc.slug), "no acceptable question for {}", kc.slug);
+        }
+        // Every question the grading cases use is one the prober could have asked.
+        for g in &suite.grading {
+            let faults = guards::check_probe(&g.question, suite.kc(&g.kc).unwrap(), &suite.chunks, &[]);
+            assert!(faults.is_empty(), "{}: {faults:?}", g.id);
+        }
+        assert!(suite.probes.iter().filter(|p| p.guard_limit).count() >= 2);
+        let mut out = Vec::new();
+        offline(&suite, &mut out).unwrap();
+        let out = String::from_utf8(out).unwrap();
+        for reason in ["in other words", "away as a premise", "reads as a hint", "consecutive words"] {
+            assert!(out.contains(reason), "{reason}\n{out}");
+        }
+    }
+
+    #[test]
     fn a_flattering_grader_is_cut_down_and_an_honest_one_is_not() {
         let suite = Suite::load(BUILT_IN).unwrap();
         let cfg = RatingCfg::default();
@@ -450,7 +648,7 @@ mod tests {
         for case in &suite.grading {
             let kc = suite.kc(&case.kc).unwrap();
             let scripted = case.scripted.as_ref().unwrap();
-            let graded = guards::verify_grade(scripted, &case.question, &case.answer, kc, cfg.pass_completeness);
+            let graded = guards::verify_legacy_grade(scripted, &case.question, &case.answer, kc, cfg.pass_completeness);
             // Verification only ever removes credit.
             let (claimed, got) = (claimed_class(scripted, cfg.pass_completeness), class_of(graded.evidence.verdict(&cfg)));
             assert!(!(got == Class::Pass && claimed != Class::Pass), "{}: verification promoted an answer", case.id);
@@ -466,9 +664,10 @@ mod tests {
     }
 
     #[test]
-    fn a_recording_is_scored_without_a_model() {
+    fn legacy_review_warns_without_claiming_agreement() {
         let suite = Suite::load(BUILT_IN).unwrap();
         let rec = Recording {
+            manifest: None,
             grader: "scripted".into(),
             outputs: suite.grading.iter().map(|g| (g.id.clone(), g.scripted.clone().unwrap())).collect(),
         };
@@ -477,8 +676,53 @@ mod tests {
         let mut out = Vec::new();
         let failures = recorded(&suite, &path, &mut out).unwrap();
         std::fs::remove_file(&path).unwrap();
+        assert!(!String::from_utf8(out).unwrap().contains("kappa"));
         // The two declared guard limits are false passes when scored against labels.
         let false_passes: Vec<&String> = failures.iter().filter(|f| f.starts_with("false pass")).collect();
         assert_eq!(false_passes.len(), 2, "{failures:?}");
+    }
+
+    #[test]
+    fn fictional_archive_requires_exact_evidence() {
+        let json = include_str!("../eval/signals.json");
+        let mut suite = Suite::load(json).unwrap();
+        let make = |s: &Suite| Recording {
+            grader: "Authored fictional responses".into(),
+            outputs: s.grading.iter().map(|g| (g.id.clone(), g.scripted.clone().unwrap())).collect(),
+            manifest: None,
+        };
+        let path = std::env::temp_dir().join(format!("meno-signals-{}.json", std::process::id()));
+        make(&suite).save(&suite, &path).unwrap();
+        assert!(make(&suite).save(&suite, &path).is_err());
+        let archive = std::fs::read_to_string(&path).unwrap();
+        let reading: Recording = serde_json::from_str(&archive).unwrap();
+        println!("FICTION_ARCHIVE {}", serde_json::to_string(&reading).unwrap());
+        suite.grading.reverse();
+        let mut output = Vec::new();
+        assert!(recorded(&suite, &path, &mut output).unwrap().is_empty());
+        let report = String::from_utf8(output).unwrap();
+        assert!(report.contains("1/2") && report.contains("1.00 acted on"), "{report}");
+        for mutation in ["prompt", "answer", "anchor", "rubric", "label", "missing"] {
+            let mut changed = Suite::load(json).unwrap();
+            match mutation {
+                "prompt" => changed.grading[0].question.push('?'),
+                "answer" => changed.grading[0].answer.push('!'),
+                "anchor" => { changed.base.kcs[0].anchors[0].quote.pop(); },
+                "rubric" => changed.base.kcs[0].rubric.reverse(),
+                "label" => changed.grading[0].label = Label::Incorrect,
+                _ => { changed.grading.pop(); }
+            }
+            let mut output = Vec::new();
+            assert!(recorded(&changed, &path, &mut output).is_err(), "{mutation}");
+            assert!(output.is_empty());
+        }
+        std::fs::remove_file(&path).unwrap();
+        assert!(Suite::load(&json.replace(r#""half""#, r#""hold""#)).is_err());
+        assert!(Suite::load(&json.replace(r#""gate":"#, r#""gate": "other", "gate":"#)).is_err());
+        assert!(serde_json::from_str::<Recording>(&archive.replace(r#""outputs":"#, r#""outputs": {}, "outputs":"#)).is_err());
+        let mut duplicate = make(&suite);
+        let checks = &mut duplicate.outputs.get_mut("hold").unwrap().question_checks;
+        checks.push(checks[0].clone());
+        assert!(duplicate.describe(&suite).is_err());
     }
 }
