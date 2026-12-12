@@ -4,6 +4,7 @@ mod demo;
 mod eval;
 mod session;
 
+use meno_engine::controller::{Controller, Cx};
 use meno_engine::course::{self, Progress};
 use meno_engine::reports::{self, Optimised};
 use meno_engine::store::{self, Store};
@@ -22,7 +23,14 @@ Get started
 More commands
   meno learn <url | file | \"topic\">                    build a course for later
   meno status                                           skill map
-  meno courses                                          list courses
+  meno courses [--archived]                             list courses
+  meno add <id> <url | file | what else to cover>        add material or a direction to a course
+  meno areas                                            the parts of a course, and where you stand in each
+  meno aside <id> <area | component>...                  stop studying part of a course; what you learned is kept
+  meno back <id> <area | component>...                   take it up again
+  meno rename <id> <new name>                           give a course another name
+  meno archive <id> | meno restore <id>                 put a course away, or bring it back
+  meno delete <id> --yes                                remove a course and its whole history, for good
   meno calibrate                                        log loss and RMSE (bins) of predicted recall
   meno optimise                                         fit FSRS parameters to your own reviews
   meno replay                                           verify state is reproducible from the event log
@@ -41,7 +49,7 @@ struct Args {
 
 impl Args {
     const WITH_VALUE: [&'static str; 6] = ["--db", "--course", "--max", "--save", "--recorded", "--cases"];
-    const BARE: [&'static str; 3] = ["--live", "--help", "-h"];
+    const BARE: [&'static str; 5] = ["--live", "--help", "-h", "--archived", "--yes"];
 
     fn parse(raw: impl Iterator<Item = String>) -> Result<Args, String> {
         let mut args = Args { positional: Vec::new(), flags: Default::default() };
@@ -86,18 +94,115 @@ fn open_course(store: &Store, args: &Args) -> Res<store::Course> {
     store.load_course(id)
 }
 
-fn learn(store: &mut Store, llm: &dyn llm::Llm, arg: &str) -> Res<i64> {
-    let content = course::build(llm, &ingest::Source::detect(arg), &mut |p| match p {
+/// Add a source, or a direction in the learner's words, to a course.
+fn add(store: &mut Store, llm: &dyn llm::Llm, id: i64, arg: &str) -> Res<()> {
+    let base = store.load_course(id)?.content;
+    let grown = course::extend_unless(llm, &base, &ingest::Source::detect(arg), &mut |p| report(p, true), &|| false)?;
+    course::save_extension(store, id, &base, &grown, now())?;
+    println!(
+        "Added {} components to course {id} ({}), which now has {}. What you had studied is as you left it.",
+        grown.kcs.len() - base.kcs.len(),
+        grown.title,
+        grown.kcs.len()
+    );
+    if grown.provenance != course::SOURCE {
+        println!("Note: some or all of this course's source text was written by a model, not supplied by you.");
+    }
+    Ok(())
+}
+
+/// The parts of a course and where the learner stands in each. Components
+/// that have no area are sorted into areas first, if a model can be reached.
+fn areas(store: &mut Store, args: &Args) -> Res<()> {
+    let mut course = open_course(store, args)?;
+    if course.content.kcs.iter().any(|k| k.area.is_empty()) {
+        match llm::from_env() {
+            Ok(llm) => {
+                println!("Sorting the course into areas with {}", llm.describe());
+                if let Some(sorted) = course::sort_into_areas(llm.as_ref(), &course.content)? {
+                    store.set_areas(course.id, &sorted)?;
+                    course = store.load_course(course.id)?;
+                }
+            }
+            Err(e) => println!("Some of this course has not been sorted into areas, which needs a model ({e})."),
+        }
+    }
+    let (engine, state, _) = meno_engine::controller::replay(store, &course)?;
+    let mut names: Vec<&str> = Vec::new();
+    for kc in &course.content.kcs {
+        if !names.contains(&kc.area.as_str()) {
+            names.push(&kc.area);
+        }
+    }
+    println!("Course {}: {}", course.id, course.content.title);
+    let width = names.iter().map(|n| n.len()).max().unwrap_or(0).max("(not sorted)".len());
+    for name in names {
+        let of_area = || (0..state.kcs.len()).filter(|&k| course.content.kcs[k].area == name);
+        let planned = of_area().filter(|&k| !state.kcs[k].aside).count();
+        let learned = of_area().filter(|&k| !state.kcs[k].aside && state.kcs[k].level >= engine.cfg.mastery_level).count();
+        let aside = of_area().count() - planned;
+        let shown = if name.is_empty() { "(not sorted)" } else { name };
+        let note = if aside > 0 { format!(", {aside} set aside") } else { String::new() };
+        println!("  {shown:width$}  {learned} of {planned} at level {} or above{note}", engine.cfg.mastery_level);
+    }
+    Ok(())
+}
+
+/// Set parts of a course aside, or bring them back. Each name is an area or
+/// the slug of one component.
+fn plan(store: &Store, id: i64, names: &[String], aside: bool) -> Res<()> {
+    let course = store.load_course(id)?;
+    let mut ctl = Controller::open(store, &course)?;
+    let mut out: Vec<usize> = (0..ctl.state.kcs.len()).filter(|&k| ctl.state.kcs[k].aside).collect();
+    for name in names {
+        let wanted = name.trim().to_lowercase();
+        let kcs = &course.content.kcs;
+        let mut named: Vec<usize> = (0..kcs.len()).filter(|&k| !kcs[k].area.is_empty() && kcs[k].area.to_lowercase() == wanted).collect();
+        if named.is_empty() {
+            named = (0..kcs.len()).filter(|&k| kcs[k].slug == wanted).collect();
+        }
+        if named.is_empty() {
+            return Err(format!("course {id} has no area or component called \"{name}\". `meno areas --course {id}` and `meno status --course {id}` list them.").into());
+        }
+        out.retain(|k| !named.contains(k));
+        if aside {
+            out.extend(named);
+        }
+    }
+    // Changing the plan asks no model anything.
+    let offline = meno_engine::offline::OfflineTutor::new();
+    let mut clock = now;
+    ctl.replan(&mut Cx { store, course: &course, llm: &offline, clock: &mut clock }, &out)?;
+    let left = ctl.state.kcs.iter().filter(|k| !k.aside).count();
+    println!("Course {id} ({}): {left} components in the plan, {} set aside. What you learned about them is kept.", course.content.title, ctl.state.kcs.len() - left);
+    Ok(())
+}
+
+fn report(p: Progress, adding: bool) {
+    match p {
         Progress::Fetching { url } => println!("Fetching {url}"),
         Progress::Reading { .. } | Progress::Verified { .. } => {}
+        Progress::WritingSource { model } if adding => {
+            println!("This says what to cover without teaching it, so {model} will write the text. It will be stored and marked as model-written.");
+        }
         Progress::WritingSource { model } => {
             println!("No source given, so {model} will write one. It will be stored and marked as model-written:");
             println!("questions are graded against that text, and it is only as reliable as the model.");
         }
         Progress::Chunked { chars, chunks } => println!("{chars} characters in {chunks} chunks."),
-        Progress::Extracting { attempt: 1, model, .. } => println!("Extracting knowledge components with {model} (this can take a few minutes)"),
+        Progress::Extracting { part: 1, attempt: 1, parts, model, .. } => {
+            println!("Extracting knowledge components with {model} (this can take a few minutes)");
+            if parts > 1 {
+                println!("  The source is long, so it is read in {parts} parts.\n  Part 1 of {parts}");
+            }
+        }
+        Progress::Extracting { part, parts, attempt: 1, .. } => println!("  Part {part} of {parts}"),
         Progress::Extracting { attempt, of, rejected, .. } => println!("  Attempt {attempt} of {of}: the last one had {rejected} faults against the source."),
-    })?;
+    }
+}
+
+fn learn(store: &mut Store, llm: &dyn llm::Llm, arg: &str) -> Res<i64> {
+    let content = course::build(llm, &ingest::Source::detect(arg), &mut |p| report(p, false))?;
     let id = course::save(store, &content, now())?;
 
     let count = |kind: &str| content.kcs.iter().filter(|k| k.kind == kind).count();
@@ -119,8 +224,8 @@ fn study(store: &Store, course: &store::Course, llm: &dyn llm::Llm, limit: Optio
     let wait = |ms: i64| std::thread::sleep(std::time::Duration::from_millis(ms.max(0) as u64));
     let mut session = session::Session::open(store, course, llm, Box::new(now), Box::new(wait))?;
     println!("{} — {} components. Model: {}", course.content.title, course.content.kcs.len(), llm.describe());
-    if course.content.provenance == "model_generated" {
-        println!("Note: this course's source text was written by a model, not supplied by you.");
+    if course.content.provenance != course::SOURCE {
+        println!("Note: some or all of this course's source text was written by a model, not supplied by you.");
     }
     println!("Answer in your own words, or type idk to pass. Use :map for progress, :q to stop, or :help for more.");
     let stdin = std::io::stdin();
@@ -204,14 +309,18 @@ fn run_eval(args: &Args) -> Res<bool> {
     };
     let suite = eval::Suite::load(&json)?;
     let mut out = std::io::stdout();
-    let mut failures = eval::offline(&suite, &mut out)?;
-    writeln!(out)?;
-    if let Some(path) = args.value("--recorded") {
-        failures.extend(eval::recorded(&suite, std::path::Path::new(path), &mut out)?);
-    } else if args.has("--live") {
+    if args.has("--save") && !args.has("--live") || args.has("--recorded") && args.has("--live") {
+        return Err("choose either offline replay with --recorded or live evaluation with optional --save".into());
+    }
+    let mut failures = if let Some(path) = args.value("--recorded") {
+        eval::recorded(&suite, std::path::Path::new(path), &mut out)?
+    } else {
+        eval::offline(&suite, &mut out)?
+    };
+    if args.has("--live") {
         let llm = llm::from_env()?;
         failures.extend(eval::live(&suite, llm.as_ref(), &mut out, args.value("--save").map(std::path::Path::new))?);
-    } else {
+    } else if !args.has("--recorded") {
         writeln!(out, "Grader agreement (Cohen's kappa against the labels) needs a model: meno eval --live --save run.json")?;
         writeln!(out, "That makes about {} grader calls and {} prober calls.", suite.grading.len(), suite.kcs.len() * 4)?;
     }
@@ -267,12 +376,72 @@ fn run() -> Res<bool> {
         "status" => status(&Store::open(&path)?, &args)?,
         "courses" => {
             let store = Store::open(&path)?;
-            let courses = store.courses()?;
-            if courses.is_empty() {
+            let archived = args.has("--archived");
+            let courses = if archived { store.archived_courses()? } else { store.courses()? };
+            if courses.is_empty() && archived {
+                println!("No archived courses.");
+            } else if courses.is_empty() {
                 println!("No courses yet. Try `meno demo` or create one with `meno start \"how rainbows form\"`.");
             }
             for (id, title, origin) in courses {
                 println!("{id:4}  {title}  ({origin})");
+            }
+            if !archived {
+                let away = store.archived_courses()?.len();
+                if away > 0 {
+                    println!("{away} archived. List them with `meno courses --archived`.");
+                }
+            }
+        }
+        "add" => {
+            let id: i64 = args.positional.get(1).and_then(|v| v.parse().ok()).ok_or("add needs a course id. `meno courses` lists them.")?;
+            let what = args.positional.get(2..).unwrap_or_default().join(" ");
+            if what.trim().is_empty() {
+                return Err("add needs a URL, a file, or what else the course should cover. Try `meno add 1 \"more on financing\"`.".into());
+            }
+            let llm = llm::from_env()?;
+            let mut store = Store::open(&path)?;
+            add(&mut store, llm.as_ref(), id, &what)?;
+        }
+        "areas" => areas(&mut Store::open(&path)?, &args)?,
+        "aside" | "back" => {
+            let id: i64 = args.positional.get(1).and_then(|v| v.parse().ok()).ok_or_else(|| format!("{command} needs a course id. `meno courses` lists them."))?;
+            let names = args.positional.get(2..).unwrap_or_default();
+            if names.is_empty() {
+                return Err(format!("{command} needs an area or a component. `meno areas --course {id}` lists the areas.").into());
+            }
+            plan(&Store::open(&path)?, id, names, command == "aside")?;
+        }
+        "rename" | "archive" | "restore" | "delete" => {
+            let id: i64 = args.positional.get(1).and_then(|v| v.parse().ok()).ok_or_else(|| format!("{command} needs a course id. `meno courses` lists them."))?;
+            let mut store = Store::open(&path)?;
+            let title = store.load_course(id)?.content.title;
+            match command {
+                "rename" => {
+                    let name = args.positional[2..].join(" ");
+                    store.rename_course(id, &name)?;
+                    println!("Course {id} is now \"{}\" (was \"{title}\").", store.load_course(id)?.content.title);
+                }
+                "archive" => {
+                    store.set_archived(id, true, now())?;
+                    println!("Archived course {id}: {title}. Its history is kept; bring it back with `meno restore {id}`.");
+                }
+                "restore" => {
+                    store.set_archived(id, false, now())?;
+                    println!("Restored course {id}: {title}.");
+                }
+                _ if !args.has("--yes") => {
+                    let events = store.events(id)?.len();
+                    return Err(format!(
+                        "this would remove course {id} (\"{title}\") and its {events} recorded events for good. \
+                         Run `meno delete {id} --yes` to do it, or `meno archive {id}` to hide it and keep the history."
+                    )
+                    .into());
+                }
+                _ => {
+                    store.delete_course(id)?;
+                    println!("Deleted course {id}: {title}.");
+                }
             }
         }
         "calibrate" => calibrate(&Store::open(&path)?, &args)?,

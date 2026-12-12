@@ -4,6 +4,12 @@
 #
 #   scripts/bundle.sh            builds build/Meno.app
 #   scripts/bundle.sh --engine   rebuilds the Rust engine first
+#
+# macOS ties a keychain item to the exact build that saved it unless the app
+# is signed by an Apple developer team, so an ad-hoc build asks once for the
+# saved API key after every rebuild. To sign with a team identity instead:
+#
+#   MENO_SIGN_IDENTITY="Apple Development: Your Name (TEAMID)" scripts/bundle.sh
 set -eu
 
 here=$(cd "$(dirname "$0")/.." && pwd)
@@ -11,16 +17,25 @@ root=$(cd "$here/../.." && pwd)
 app="$here/build/Meno.app"
 cd "$here"
 
-if [ "${1:-}" = "--engine" ] || [ ! -d Frameworks/MenoEngineFFI.xcframework ]; then
+if [ "${MENO_CLOUDKIT:-0}" = 1 ]; then
+  : "${MENO_SIGN_IDENTITY:?CloudKit needs a signing identity}"
+  : "${MENO_PROFILE:?CloudKit needs a matching macOS provisioning profile}"
+fi
+
+if [ "${1:-}" = "--engine" ] || [ ! -L Frameworks/Current ]; then
   scripts/build-engine.sh
 fi
 
-swift build -c release
+# The checked build holds the generation lock through SwiftPM selection.
+# Its last line names a generation-specific executable, safe across a later switch.
+result=$(scripts/build-engine.sh --mac-release)
+binary=$(printf '%s\n' "$result" | tail -n 1)
+test -x "$binary"
 version=$(sed -n 's/^version *= *"\(.*\)"/\1/p' "$root/Cargo.toml" | head -1)
 
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp .build/release/Meno "$app/Contents/MacOS/Meno"
+cp "$binary" "$app/Contents/MacOS/Meno"
 cp "$root/assets/icon/Meno.icns" "$app/Contents/Resources/Meno.icns"
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -43,6 +58,11 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
-codesign --force --sign - "$app"
+if [ "${MENO_CLOUDKIT:-0}" = 1 ]; then
+  cp "$MENO_PROFILE" "$app/Contents/embedded.provisionprofile"
+  codesign --force --sign "$MENO_SIGN_IDENTITY" --entitlements "$root/apps/ipad/Meno.entitlements" "$app"
+else
+  codesign --force --sign "${MENO_SIGN_IDENTITY:--}" "$app"
+fi
 echo "Built $app"
 echo "Open it with: open \"$app\"        (add --args --demo for the offline sample)"

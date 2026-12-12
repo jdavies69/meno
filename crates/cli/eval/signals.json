@@ -1,0 +1,113 @@
+{
+  "title": "Signal practice",
+  "chunks": [
+    "The blue flag signals a pause at the workshop. A green pennant lets the next group enter the studio."
+  ],
+  "kcs": [
+    {
+      "slug": "workshop-flags",
+      "statement": "Workshop flags control the studio queue.",
+      "kind": "mental_model",
+      "anchors": [
+        {
+          "chunk": 0,
+          "quote": "The blue flag signals a pause at the workshop. A green pennant lets the next group enter the studio."
+        }
+      ],
+      "rubric": [
+        {
+          "point": "Blue pauses entry.",
+          "chunk": 0,
+          "quote": "blue flag signals a pause"
+        },
+        {
+          "point": "Green permits entry.",
+          "chunk": 0,
+          "quote": "green pennant lets the next group enter"
+        }
+      ],
+      "misconceptions": []
+    }
+  ],
+  "questions": {
+    "gate": "A blue flag appears at the door. What should our group do?"
+  },
+  "grading": [
+    {
+      "id": "hold",
+      "kc": "workshop-flags",
+      "category": "fiction",
+      "question": "gate",
+      "answer": "We wait outside.",
+      "label": "correct",
+      "scripted": {
+        "question_checks": [
+          {
+            "criterion": "Pause entry",
+            "learner_quote": "wait outside"
+          }
+        ],
+        "rubric_hits": [],
+        "contradiction": "",
+        "misconception_hit": null,
+        "correctness": "correct",
+        "reasoning_depth": 1,
+        "answer_completeness": 1.0,
+        "needs_narrower_probe": false
+      },
+      "expect": "pass"
+    },
+    {
+      "id": "half",
+      "kc": "workshop-flags",
+      "category": "fiction",
+      "question": "What do the blue and green signals tell a waiting group?",
+      "answer": "Blue means wait.",
+      "label": "partial",
+      "scripted": {
+        "question_checks": [
+          {
+            "criterion": "Pause entry",
+            "learner_quote": "means wait"
+          },
+          {
+            "criterion": "Allow entry",
+            "learner_quote": ""
+          }
+        ],
+        "rubric_hits": [],
+        "contradiction": "",
+        "misconception_hit": null,
+        "correctness": "partial",
+        "reasoning_depth": 1,
+        "answer_completeness": 0.5,
+        "needs_narrower_probe": true
+      },
+      "expect": "vague"
+    },
+    {
+      "id": "opposite",
+      "kc": "workshop-flags",
+      "category": "fiction",
+      "question": "gate",
+      "answer": "Walk straight in.",
+      "label": "incorrect",
+      "scripted": {
+        "question_checks": [
+          {
+            "criterion": "Pause entry",
+            "learner_quote": ""
+          }
+        ],
+        "rubric_hits": [],
+        "contradiction": "Walk straight in",
+        "misconception_hit": null,
+        "correctness": "incorrect",
+        "reasoning_depth": 1,
+        "answer_completeness": 0.0,
+        "needs_narrower_probe": false
+      },
+      "expect": "wrong"
+    }
+  ]
+}

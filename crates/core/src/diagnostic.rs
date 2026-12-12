@@ -32,6 +32,15 @@ pub struct DiagCfg {
     pub sweeps: usize,
 }
 
+impl DiagCfg {
+    /// P(right | unknown) for an answer picked from `options`, or written if
+    /// that is 0. Picking blind from four is right a quarter of the time.
+    pub fn guess_among(&self, options: u8) -> f64 {
+        let written = f64::from(self.guess);
+        if options == 0 { written } else { written.max(1.0 / f64::from(options)).min(0.5) }
+    }
+}
+
 impl Default for DiagCfg {
     fn default() -> Self {
         Self { enabled: true, leak: 0.02, slip: 0.10, guess: 0.05, lo: 0.15, hi: 0.85, max_questions: 12, particles: 4000, sweeps: 4 }
@@ -42,10 +51,17 @@ impl Default for DiagCfg {
 pub struct Diagnostic {
     particles: Vec<u128>,
     weights: Vec<f64>,
+    /// Written answers, counted.
     right: Vec<u32>,
     wrong: Vec<u32>,
+    /// Log odds of knowing each KC from the answers that were picked from
+    /// options, whose weight depends on how many there were.
+    picked: Vec<f64>,
     prior: Vec<f64>,
     marginal: Vec<f32>,
+    /// Components that are out of the plan, as a bitmask: not asked about,
+    /// and not waited on.
+    aside: u128,
     asked: u32,
     rng: Rng,
 }
@@ -82,8 +98,10 @@ impl Diagnostic {
             weights: vec![1.0; cfg.particles],
             right: vec![0; graph.len()],
             wrong: vec![0; graph.len()],
+            picked: vec![0.0; graph.len()],
             prior: structural_prior(graph),
             marginal: vec![0.0; graph.len()],
+            aside: 0,
             asked: 0,
             rng: Rng::new(seed),
         };
@@ -106,18 +124,31 @@ impl Diagnostic {
         self.asked
     }
 
+    /// Say which components are out of the plan, as a bitmask. They are still
+    /// inferred about, through the graph, from the answers to the others.
+    pub fn set_aside(&mut self, mask: u128) {
+        self.aside = mask;
+    }
+
+    fn open(&self, cfg: &DiagCfg, k: Kc) -> bool {
+        self.aside >> k & 1 == 0 && self.marginal[k] > cfg.lo && self.marginal[k] < cfg.hi
+    }
+
     pub fn marginal(&self, k: Kc) -> f32 {
         self.marginal[k]
     }
 
-    pub fn observe(&mut self, graph: &KcGraph, cfg: &DiagCfg, k: Kc, correct: bool) {
-        if correct {
-            self.right[k] += 1;
-        } else {
-            self.wrong[k] += 1;
+    /// Take in one answer. `options` is how many it was picked from, or 0 if
+    /// it was written.
+    pub fn observe(&mut self, graph: &KcGraph, cfg: &DiagCfg, k: Kc, correct: bool, options: u8) {
+        let (slip, guess) = (f64::from(cfg.slip), cfg.guess_among(options));
+        match (options, correct) {
+            (0, true) => self.right[k] += 1,
+            (0, false) => self.wrong[k] += 1,
+            (_, true) => self.picked[k] += ((1.0 - slip) / guess).ln(),
+            (_, false) => self.picked[k] += (slip / (1.0 - guess)).ln(),
         }
         self.asked += 1;
-        let (slip, guess) = (f64::from(cfg.slip), f64::from(cfg.guess));
         for (x, w) in self.particles.iter().zip(self.weights.iter_mut()) {
             *w *= match (x >> k & 1 == 1, correct) {
                 (true, true) => 1.0 - slip,
@@ -170,7 +201,7 @@ impl Diagnostic {
         }
         lo += f64::from(self.right[k]) * ((1.0 - slip) / guess).ln();
         lo += f64::from(self.wrong[k]) * (slip / (1.0 - guess)).ln();
-        lo
+        lo + self.picked[k]
     }
 
     /// Gibbs sweeps on the full posterior, to separate resampled duplicates.
@@ -217,7 +248,7 @@ impl Diagnostic {
     }
 
     pub fn settled(&self, cfg: &DiagCfg) -> bool {
-        self.asked >= cfg.max_questions || self.marginal.iter().all(|&m| m <= cfg.lo || m >= cfg.hi)
+        self.asked >= cfg.max_questions || (0..self.marginal.len()).all(|k| !self.open(cfg, k))
     }
 
     /// The most informative KC to ask about, or `None` when placement is done.
@@ -226,7 +257,7 @@ impl Diagnostic {
             return None;
         }
         (0..self.marginal.len())
-            .filter(|&k| self.marginal[k] > cfg.lo && self.marginal[k] < cfg.hi)
+            .filter(|&k| self.open(cfg, k))
             .map(|k| (k, Self::information(cfg, f64::from(self.marginal[k]))))
             .max_by(|a, b| a.1.total_cmp(&b.1).then(b.0.cmp(&a.0)))
             .map(|(k, _)| k)
@@ -235,10 +266,16 @@ impl Diagnostic {
 
 /// Exact posterior marginals by enumerating every knowledge state. For tests.
 pub fn exact_marginals(graph: &KcGraph, cfg: &DiagCfg, observations: &[(Kc, bool)]) -> Vec<f64> {
+    let written: Vec<(Kc, bool, u8)> = observations.iter().map(|&(k, right)| (k, right, 0)).collect();
+    exact_marginals_among(graph, cfg, &written)
+}
+
+/// As [`exact_marginals`], with how many options each answer was picked from.
+pub fn exact_marginals_among(graph: &KcGraph, cfg: &DiagCfg, observations: &[(Kc, bool, u8)]) -> Vec<f64> {
     let n = graph.len();
     assert!(n <= 20, "enumeration is exponential");
     let prior = structural_prior(graph);
-    let (leak, slip, guess) = (f64::from(cfg.leak), f64::from(cfg.slip), f64::from(cfg.guess));
+    let (leak, slip) = (f64::from(cfg.leak), f64::from(cfg.slip));
     let mut marg = vec![0.0; n];
     let mut z = 0.0;
     for x in 0u32..(1 << n) {
@@ -248,7 +285,8 @@ pub fn exact_marginals(graph: &KcGraph, cfg: &DiagCfg, observations: &[(Kc, bool
             let p = if graph.parents(k).iter().all(|&(p, _)| known(p)) { prior[k] } else { leak };
             w *= if known(k) { p } else { 1.0 - p };
         }
-        for &(k, right) in observations {
+        for &(k, right, options) in observations {
+            let guess = cfg.guess_among(options);
             w *= match (known(k), right) {
                 (true, true) => 1.0 - slip,
                 (true, false) => slip,
@@ -309,7 +347,7 @@ mod tests {
         for (i, (g, obs)) in cases.iter().enumerate() {
             let mut d = Diagnostic::new(g, &cfg, 7 + i as u64);
             for &(k, right) in obs {
-                d.observe(g, &cfg, k, right);
+                d.observe(g, &cfg, k, right, 0);
             }
             let exact = exact_marginals(g, &cfg, obs);
             for k in 0..g.len() {
@@ -320,13 +358,36 @@ mod tests {
             let cfg = DiagCfg::default();
             let mut d = Diagnostic::new(g, &cfg, 99 + i as u64);
             for &(k, right) in obs {
-                d.observe(g, &cfg, k, right);
+                d.observe(g, &cfg, k, right, 0);
             }
             for k in 0..g.len() {
                 let err = (f64::from(d.marginal(k)) - exact[k]).abs();
                 assert!(err < 0.04, "default cfg, case {i} kc {k}: sampled {} exact {}", d.marginal(k), exact[k]);
             }
         }
+    }
+
+    #[test]
+    fn an_answer_picked_from_options_counts_for_less_than_one_written() {
+        let (g, cfg) = (chain(8), DiagCfg { particles: 40_000, ..DiagCfg::default() });
+        let belief = |obs: &[(Kc, bool, u8)]| {
+            let mut d = Diagnostic::new(&g, &cfg, 11);
+            for &(k, right, options) in obs {
+                d.observe(&g, &cfg, k, right, options);
+            }
+            let exact = exact_marginals_among(&g, &cfg, obs);
+            for k in 0..g.len() {
+                assert!((f64::from(d.marginal(k)) - exact[k]).abs() < 0.015, "{obs:?} kc {k}: sampled {} exact {}", d.marginal(k), exact[k]);
+            }
+            d.marginal(5)
+        };
+        let (prior, written, picked) = (belief(&[]), belief(&[(5, true, 0)]), belief(&[(5, true, 4)]));
+        assert!(prior < picked && picked < written, "{prior} {picked} {written}");
+        // Enough picks to force a resample, so the refresh has to weigh them too.
+        belief(&[(5, true, 4), (6, false, 4), (2, true, 4), (5, true, 4), (6, false, 0), (3, true, 4), (7, false, 4)]);
+        // A wrong pick is as telling as a wrong written answer, near enough: it was not luck.
+        assert!(belief(&[(5, false, 4)]) < prior);
+        assert_eq!((cfg.guess_among(0), cfg.guess_among(4), cfg.guess_among(1)), (f64::from(cfg.guess), 0.25, 0.5));
     }
 
     #[test]

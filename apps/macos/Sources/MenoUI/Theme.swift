@@ -58,6 +58,13 @@ extension Color {
 }
 
 enum Metrics {
+    static func touchHeight(_ original: CGFloat) -> CGFloat {
+        #if os(iOS) || MENO_PAD_CHECK
+        44
+        #else
+        original
+        #endif
+    }
     /// The widest the app's content ever gets.
     static let appWidth: CGFloat = 712
     /// The reading column inside it.
@@ -71,7 +78,11 @@ extension Font {
     }
 
     static func ui(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
+        #if os(iOS)
+        .system(size >= 19 ? .title2 : size >= 14 ? .body : size >= 12 ? .subheadline : .caption, weight: weight)
+        #else
         .system(size: size, weight: weight)
+        #endif
     }
 }
 
@@ -141,15 +152,54 @@ struct Pips: View {
     }
 }
 
-/// A small uppercase heading above a block.
-struct Eyebrow: View {
+/// A quiet label above a block, worded as a plain phrase.
+struct SectionLabel: View {
     let text: String
 
     var body: some View {
-        Text(text.uppercased())
-            .font(.mono(10.5, weight: .medium))
-            .tracking(0.6)
+        Text(text)
+            .font(.ui(12, weight: .medium))
             .foregroundStyle(Palette.muted)
+    }
+}
+
+/// A one-point rule between parts of the same surface.
+struct Hairline: View {
+    var body: some View {
+        Rectangle().fill(Palette.hairline).frame(height: 1)
+    }
+}
+
+/// One labelled figure in a row of them.
+struct Stat {
+    let label: String
+    let value: String
+    var help = ""
+}
+
+/// Figures side by side, separated by rules rather than boxed.
+struct StatColumns: View {
+    @Environment(\.padCompact) private var compact
+    let stats: [Stat]
+    var valueSize: CGFloat = 15
+
+    var body: some View {
+        let layout = compact ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) : AnyLayout(HStackLayout(alignment: .top, spacing: 0))
+        return layout {
+            ForEach(Array(stats.enumerated()), id: \.offset) { index, stat in
+                if index > 0 && !compact {
+                    Rectangle().fill(Palette.hairline).frame(width: 1).padding(.horizontal, 14)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(stat.label).font(.ui(11.5)).foregroundStyle(Palette.muted).lineLimit(1)
+                    Text(stat.value).font(.ui(valueSize, weight: .semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .help(stat.help)
+                .accessibilityElement(children: .combine)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -161,7 +211,7 @@ struct PrimaryButtonStyle: ButtonStyle {
             .font(.ui(13, weight: .medium))
             .foregroundStyle(.white)
             .padding(.horizontal, 12)
-            .frame(height: 30)
+            .frame(minHeight: Metrics.touchHeight(30))
             .background(Palette.primary.opacity(enabled ? (configuration.isPressed ? 0.8 : 1) : 0.4), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             .contentShape(Rectangle())
     }
@@ -175,7 +225,7 @@ struct SecondaryButtonStyle: ButtonStyle {
             .font(.ui(13, weight: .medium))
             .foregroundStyle(Palette.foreground.opacity(enabled ? 1 : 0.4))
             .padding(.horizontal, 12)
-            .frame(height: 30)
+            .frame(minHeight: Metrics.touchHeight(30))
             .background(configuration.isPressed ? Palette.secondary : Palette.card, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Palette.border, lineWidth: 1))
             .contentShape(Rectangle())
@@ -191,7 +241,7 @@ struct SubtleButtonStyle: ButtonStyle {
             .font(.ui(13))
             .foregroundStyle(Palette.muted.opacity(enabled ? 1 : 0.5))
             .padding(.horizontal, 10)
-            .frame(height: 30)
+            .frame(minHeight: Metrics.touchHeight(30))
             .background(configuration.isPressed ? Palette.secondary : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             .contentShape(Rectangle())
     }
@@ -232,5 +282,13 @@ struct MenoMark: View {
         }
         .frame(width: size, height: size)
         .accessibilityHidden(true)
+    }
+}
+
+private struct PadCompactKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+    var padCompact: Bool {
+        get { self[PadCompactKey.self] }
+        set { self[PadCompactKey.self] = newValue }
     }
 }

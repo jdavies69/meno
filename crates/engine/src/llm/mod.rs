@@ -3,10 +3,22 @@
 
 pub mod anthropic;
 pub mod openai;
+pub mod responses;
 pub mod schema;
 
 use serde_json::Value;
 use std::fmt;
+use std::time::Duration;
+
+pub const MODEL_TIMEOUT: Duration = Duration::from_secs(600);
+
+pub(crate) fn http_agent(timeout: Duration) -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_global(Some(timeout))
+        .http_status_as_error(false)
+        .build()
+        .into()
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Role {
@@ -14,6 +26,16 @@ pub enum Role {
     Extractor,
     Prober,
     Grader,
+    /// Decides whether a topic fits one course, and lays out a syllabus if not.
+    Scoper,
+    /// Puts a passage the learner has already seen another way.
+    Explainer,
+    /// Sorts the components of a course into areas.
+    Sorter,
+    /// Plans a narrated lesson. The host draws and speaks the scenes.
+    Video,
+    /// Answers a question using a paused scene's verified source.
+    VideoAsk,
 }
 
 impl Role {
@@ -23,6 +45,11 @@ impl Role {
             Role::Extractor => "extractor",
             Role::Prober => "prober",
             Role::Grader => "grader",
+            Role::Scoper => "scoper",
+            Role::Explainer => "explainer",
+            Role::Sorter => "sorter",
+            Role::Video => "video",
+            Role::VideoAsk => "video_ask",
         }
     }
 }
@@ -37,6 +64,8 @@ pub struct Request<'a> {
 
 #[derive(Debug)]
 pub enum LlmError {
+    /// The local grammar cannot establish a grade. Leave the question open.
+    Unscored(String),
     Config(String),
     Http(String),
     Refused(String),
@@ -47,6 +76,7 @@ pub enum LlmError {
 impl fmt::Display for LlmError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Unscored(e) => f.write_str(e),
             Self::Config(e) => write!(f, "configuration: {e}"),
             Self::Http(e) => write!(f, "request failed: {e}"),
             Self::Refused(e) => write!(f, "the model declined the request: {e}"),
@@ -59,6 +89,9 @@ impl fmt::Display for LlmError {
 impl std::error::Error for LlmError {}
 
 pub trait Llm {
+    /// Only the built-in offline tutor uses the deterministic source grammar.
+    fn offline_notes(&self) -> bool { false }
+
     fn complete(&self, req: &Request) -> Result<Value, LlmError>;
     fn describe(&self) -> String;
 }

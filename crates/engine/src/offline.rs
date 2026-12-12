@@ -1,8 +1,7 @@
 //! A stand-in model that needs no network and no key, and a sample course to
 //! use it on. It exists so every screen and every path can be exercised
-//! offline. It has no judgement: questions come from a list, grades from
-//! counting shared words. Everything it produces still goes through the same
-//! guards as a real model's output.
+//! offline. The sample uses a fixed bank and word matching. Imported notes
+//! use a bounded source grammar with evidence tied to the displayed question.
 
 use crate::Res;
 use crate::controller::{Controller, Cx, Step};
@@ -10,12 +9,29 @@ use crate::guards;
 use crate::ingest;
 use crate::llm::schema::{ExEdge, ExKc, ExMisconception, ExRubric, ExtractOut, KcKind, Quote};
 use crate::llm::{Llm, LlmError, Request, Role};
+use crate::roles;
 use crate::store::{Course, CourseContent, Store};
 use meno_core::Ts;
 use meno_core::state::Mode;
 use serde_json::{Value, json};
 
 pub const DESCRIPTION: &str = "offline sample (no model: fixed questions, word-matching grades)";
+
+pub(crate) mod source;
+pub mod cards;
+mod video;
+
+/// The display name is derived, never stored as a replacement key.
+pub fn note_title(kc: &crate::store::KcContent) -> Option<String> {
+    if kc.kind == cards::KIND { return Some("Student question".into()); }
+    if !source::imported(kc) { return None; }
+    Some(source::parse(&kc.statement).map_or_else(|| "Source note".into(), |fact| fact.title))
+}
+
+pub(crate) fn sample_component(kc: &crate::store::KcContent) -> bool {
+    SAMPLE_KCS.iter().any(|k| k.statement == kc.statement && k.slug == kc.slug)
+}
+
 
 // ---------------------------------------------------------- sample course
 
@@ -57,6 +73,10 @@ struct SampleKc {
     open: [&'static str; 3],
     narrow: [&'static str; 2],
     retest: [&'static str; 2],
+    /// Answers to choose from, the same whichever question is asked: the
+    /// right one, then three wrong ones. Where the component lists a
+    /// misconception, the first wrong one is what it leads to.
+    options: [&'static str; 4],
 }
 
 const SAMPLE_KCS: [SampleKc; 6] = [
@@ -87,6 +107,12 @@ const SAMPLE_KCS: [SampleKc; 6] = [
             "A nine-server cluster loses contact between a group of five and a group of four. Which group can still choose a leader, and why can the other not?",
             "Why does Raft ask for more than half of the whole cluster instead of more than half of the servers a candidate can currently reach?",
         ],
+        options: [
+            "Only one candidate can win a term: two majorities always overlap in a server, and a server votes once per term.",
+            "Each side of a split cluster can elect its own leader in the same term.",
+            "Two candidates can both win a term, and the one with the lower server id then gives way.",
+            "A candidate needs votes only from most of the servers it can still reach.",
+        ],
     },
     SampleKc {
         slug: "term-numbers",
@@ -110,6 +136,12 @@ const SAMPLE_KCS: [SampleKc; 6] = [
         retest: [
             "Two servers disagree about who leads: one believes in a leader from term 3, the other follows a leader from term 5. How does the first server find out it is behind?",
             "What would break if a leader ignored messages stamped with a term higher than its own?",
+        ],
+        options: [
+            "Every message carries a term: the server holding the smaller one adopts the larger, and a leader or candidate there steps down.",
+            "The server holding the larger term lowers it to match, so the old leader carries on.",
+            "Terms are compared only during elections, so a stale leader is noticed at the next vote.",
+            "Servers compare wall-clock timestamps, and the most recent message wins.",
         ],
     },
     SampleKc {
@@ -139,6 +171,12 @@ const SAMPLE_KCS: [SampleKc; 6] = [
             "Suppose the timeout range were shrunk to a single millisecond wide. What would happen to how often elections fail to pick a winner?",
             "Why does a newly elected leader send heartbeats straight away instead of waiting for client requests?",
         ],
+        options: [
+            "Each server draws a random election timeout from a range, so one usually times out first, wins, and its heartbeats hold the others back.",
+            "A tied election is settled by server id: the lowest id takes the term.",
+            "Every server waits the same fixed time, and the previous leader breaks any tie.",
+            "Tied candidates share the term, and the cluster picks between them at the next commit.",
+        ],
     },
     SampleKc {
         slug: "log-matching",
@@ -166,6 +204,12 @@ const SAMPLE_KCS: [SampleKc; 6] = [
         retest: [
             "Why would sending a checksum of only the previous command be a weaker check than what Raft actually sends along with new entries?",
             "Two logs agree at index 12, where both entries were created in term 4. What can you conclude about indexes 1 through 11?",
+        ],
+        options: [
+            "Entries match only if index and term both agree, and a follower rejects an append whose preceding entry differs.",
+            "If the commands at one index are the same, the two logs are identical up to there.",
+            "Entries match when their index agrees; the term is recorded only for elections.",
+            "A follower accepts every append, and the leader repairs any mismatch later.",
         ],
     },
     SampleKc {
@@ -195,6 +239,12 @@ const SAMPLE_KCS: [SampleKc; 6] = [
             "A candidate's log ends at index 20 in term 2, and a voter's log ends at index 3 in term 5. Whose log is treated as more current, and what follows for the vote?",
             "What could happen to an entry that was already committed if voters handed out votes without comparing logs?",
         ],
+        options: [
+            "A voter refuses any candidate whose log is behind its own: later last term first, then the longer log.",
+            "A candidate with a higher term always gets the vote, whatever its log holds.",
+            "A voter backs whichever candidate asks first, and the new leader copies what it lacks.",
+            "The longer log always wins the vote, whichever terms its entries come from.",
+        ],
     },
     SampleKc {
         slug: "commit-current-term",
@@ -219,6 +269,12 @@ const SAMPLE_KCS: [SampleKc; 6] = [
             "A leader takes over in term 6 and no client sends anything new. Why might older entries stay uncommitted for a while, and what would unblock them?",
             "What is the danger if a leader commits an entry from term 2 while it is leading term 4, purely on the number of copies?",
         ],
+        options: [
+            "A leader commits by replica count only its own term's entries; older ones commit along with them.",
+            "Any entry stored on a majority is committed at once, whichever term it came from.",
+            "A new leader discards entries from older terms and asks clients to send them again.",
+            "Older entries commit only after every server, not just a majority, holds a copy.",
+        ],
     },
 ];
 
@@ -231,6 +287,14 @@ const SAMPLE_EDGES: [(&str, &str, f32); 7] = [
     ("leader-completeness", "commit-current-term", 0.6),
     ("log-matching", "commit-current-term", 0.35),
 ];
+
+/// The part of Raft each sample component belongs to.
+fn sample_area(slug: &str) -> &'static str {
+    match slug {
+        "quorum-intersection" | "term-numbers" | "split-vote-prevention" => "Elections",
+        _ => "The log",
+    }
+}
 
 /// The built-in course: six components of Raft and how they depend on each
 /// other. It is put through the extraction checks like any model's proposal.
@@ -246,6 +310,7 @@ pub fn sample_course() -> CourseContent {
                 slug: k.slug.into(),
                 statement: k.statement.into(),
                 kind: k.kind,
+                area: sample_area(k.slug).into(),
                 anchors: vec![Quote { chunk: chunk_of(k.anchor), quote: k.anchor.into() }],
                 rubric: k.rubric.iter().map(|&(point, quote)| ExRubric { point: point.into(), chunk: chunk_of(quote), quote: quote.into() }).collect(),
                 misconceptions: k.misconception.iter().map(|&(id, belief, tell)| ExMisconception { id: id.into(), belief: belief.into(), tell: tell.into() }).collect(),
@@ -455,13 +520,27 @@ fn grade(prompt: &str) -> Value {
     })
 }
 
-/// A question from the sample's list that has not been asked yet. An empty
+/// A question from the sample's list that has not been asked yet, with the
+/// component's answers to choose from if they were asked for. An empty
 /// question for any other component: the checks reject it and the session
 /// falls back to its fixed template, which is the honest thing to show.
 fn probe(prompt: &str) -> Value {
     let statement = prompt.lines().find(|l| l.starts_with("Component (")).and_then(|l| l.split_once("): ")).map_or("", |p| p.1);
-    let Some(kc) = SAMPLE_KCS.iter().find(|k| k.statement == statement) else { return json!({ "question": "" }) };
+    let Some(kc) = SAMPLE_KCS.iter().find(|k| k.statement == statement) else { return json!({ "question": "", "correct": "", "distractors": [] }) };
     let asked: Vec<&str> = section(prompt, "\nAlready asked:\n", "\n\n").lines().filter_map(|l| l.trim().split_once(". ")).map(|p| p.1).collect();
+    // Each sample concept has an ordered bank, with extra cases for recovery.
+    // Never recycle a stem when the bank is exhausted.
+    if prompt.contains("Exam stage ") && !prompt.contains("Exam stage 0:") {
+        let bank = include_str!("exam.txt").lines().skip_while(|l| *l != kc.slug).skip(1)
+            .take_while(|l| l.contains('|'));
+        for row in bank {
+            let fields: Vec<_> = row.split('|').collect();
+            if asked.contains(&fields[0]) { continue; }
+            let distractors: Vec<_> = fields[2..].iter().map(|text| json!({"text": text, "misconception": null})).collect();
+            return json!({"question": fields[0], "correct": fields[1], "distractors": distractors});
+        }
+        return json!({"question": "", "correct": "", "distractors": []});
+    }
     let order: [&[&str]; 3] = if prompt.contains("has just been shown the source text") {
         [&kc.retest, &kc.open, &kc.narrow]
     } else if prompt.contains("A narrower question is requested") {
@@ -470,53 +549,107 @@ fn probe(prompt: &str) -> Value {
         [&kc.open, &kc.retest, &kc.narrow]
     };
     let question = order.iter().flat_map(|list| list.iter()).find(|q| !asked.contains(q)).copied().unwrap_or("");
-    json!({ "question": question })
+    if !prompt.contains(roles::CHOICES_REQUESTED) {
+        return json!({ "question": question });
+    }
+    let distractors: Vec<Value> = kc.options[1..]
+        .iter()
+        .enumerate()
+        .map(|(i, text)| json!({ "text": text, "misconception": kc.misconception.filter(|_| i == 0).map(|m| m.0) }))
+        .collect();
+    json!({ "question": question, "correct": kc.options[0], "distractors": distractors })
 }
 
-/// One component per sentence, in a chain. Good enough to walk through
-/// adding a course offline; not an analysis of the text.
+/// The key points in a row, resting on the passage's own first sentence. Not
+/// an analogy, but it is honest about being the same thing said plainly.
+fn explain(prompt: &str) -> Value {
+    let quoted = |l: &str| l.trim().strip_prefix('"').and_then(|l| l.strip_suffix('"')).map(str::to_string);
+    let passage: Vec<String> = section(prompt, "\nPassage:\n", "\n\nKey points:\n").lines().filter_map(quoted).collect();
+    let points: Vec<&str> = section(prompt, "\nKey points:\n", "\n\n").lines().filter_map(|l| l.trim().strip_prefix("- ")).collect();
+    let worked = prompt.contains("Style: worked_example");
+    let lead = if worked { "Take it one step at a time." } else { "Here is the same idea in plainer words." };
+    let close = "Each of those steps is in the passage above, which is still the text to go by: this is only another way in to it.";
+    json!({ "explanation": format!("{lead} {} {close}", points.join(" ")), "grounding": passage.into_iter().take(1).collect::<Vec<_>>() })
+}
+
+/// Keep identifiers independent of any display wording.
+fn note_stem(sentence: &str) -> String {
+    let mut stem = keywords(sentence).into_iter()
+        .map(|w| w.chars().filter(char::is_ascii_alphanumeric).collect::<String>())
+        .filter(|w| !w.is_empty()).take(3).collect::<Vec<_>>().join("-");
+    stem.truncate(58);
+    stem.trim_end_matches('-').to_string()
+}
+
+/// Preserve the offline chain, using only answerable source sentences.
+/// When two facts would ask the same question with different answers,
+/// withhold both. Never select a key just because it came first.
 fn extract(prompt: &str) -> Value {
     let body = prompt.split_once("\n\nYour previous output was rejected").map_or(prompt, |p| p.0);
     let mut kcs: Vec<Value> = Vec::new();
     let mut slugs: Vec<String> = Vec::new();
+    // Reserve legacy slugs before filtering or considering shorter facts.
+    // Course storage, old anchors and ordered prerequisite edges are untouched.
+    let mut reserved = std::collections::BTreeSet::new();
+    let mut candidates = Vec::new();
     for part in body.split("\n[chunk ").skip(1) {
         let Some((n, text)) = part.split_once("]\n") else { continue };
         let Ok(n) = n.parse::<u32>() else { continue };
-        let mut start = 0;
-        let ends = text.char_indices().filter(|&(i, c)| matches!(c, '.' | '!' | '?') && text[i + c.len_utf8()..].chars().next().is_none_or(char::is_whitespace));
-        for (i, c) in ends.collect::<Vec<_>>() {
-            let sentence = text[start..i + c.len_utf8()].trim();
-            start = i + c.len_utf8();
+        for sentence in source::sentences(text) {
             let words = guards::tokens(sentence).len();
-            if !(8..=60).contains(&words) || kcs.len() >= 8 {
-                continue;
-            }
-            let stem: Vec<String> = keywords(sentence).into_iter().map(|w| w.chars().filter(char::is_ascii_alphanumeric).collect::<String>()).filter(|w| !w.is_empty()).take(3).collect();
-            let mut slug = if stem.is_empty() { format!("idea-{}", kcs.len() + 1) } else { stem.join("-") };
-            if slugs.contains(&slug) {
-                slug = format!("{slug}-{}", kcs.len() + 1);
-            }
-            slugs.push(slug.clone());
-            kcs.push(json!({
-                "slug": slug,
-                "statement": sentence,
-                "kind": "fact",
-                "anchors": [{ "chunk": n, "quote": sentence }],
-                "rubric": [{ "point": sentence, "chunk": n, "quote": sentence }],
-                "misconceptions": [],
-            }));
+            if !(4..=60).contains(&words) { continue }
+            candidates.push((words < 8, n, sentence));
         }
+    }
+    candidates.sort_by_key(|c| c.0);
+    let mut seen = std::collections::BTreeMap::new();
+    let mut accepted = Vec::new();
+    for (_, n, sentence) in candidates {
+        let stem = note_stem(sentence);
+        let index = reserved.len() + 1;
+        let mut slug = if stem.is_empty() { format!("idea-{index}") } else { stem };
+        if reserved.contains(&slug) {
+            slug = format!("{slug}-{index}");
+        }
+        reserved.insert(slug.clone());
+        let Some(fact) = source::parse(sentence) else { continue };
+        let key = fact.question.to_lowercase();
+        if let Some(previous) = seen.get_mut(&key) {
+            if *previous != Some(sentence) { *previous = None; }
+            continue;
+        }
+        seen.insert(key.clone(), Some(sentence));
+        accepted.push((key, slug, n, sentence));
+    }
+    for (key, slug, n, sentence) in accepted {
+        if kcs.len() >= 8 { break; }
+        if seen[&key].is_none() { continue; }
+        slugs.push(slug.clone());
+        kcs.push(json!({
+            "slug": slug, "statement": sentence, "kind": "fact",
+            "anchors": [{ "chunk": n, "quote": sentence }],
+            "rubric": [{ "point": sentence, "chunk": n, "quote": sentence }],
+            "misconceptions": [],
+        }));
     }
     let edges: Vec<Value> = slugs.windows(2).map(|w| json!({ "prereq": w[0], "dependent": w[1], "weight": 0.4 })).collect();
     json!({ "title": "", "kcs": kcs, "edges": edges })
 }
 
 impl Llm for OfflineTutor {
+    fn offline_notes(&self) -> bool { true }
+
     fn complete(&self, req: &Request) -> Result<Value, LlmError> {
         match req.role {
             Role::Prober => Ok(probe(req.user)),
             Role::Grader => Ok(grade(req.user)),
             Role::Extractor => Ok(extract(req.user)),
+            Role::Explainer => Ok(explain(req.user)),
+            Role::Video => video::plan(req.user),
+            Role::VideoAsk => Err(LlmError::Config("Questions about a video need a connected model.".into())),
+            // Whatever is named, one course is what the sample can offer.
+            Role::Scoper => Ok(json!({ "broad": false, "modules": [] })),
+            Role::Sorter => Err(LlmError::Config("the offline sample cannot sort a course into areas. Choose a model in Settings.".into())),
             Role::Primer => Err(LlmError::Config(
                 "the offline sample cannot write a source from a topic. Add a text file or a URL instead, or choose a model in Settings.".into(),
             )),
@@ -531,7 +664,6 @@ impl Llm for OfflineTutor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::roles;
     use meno_core::evidence::{RatingCfg, Verdict};
     use meno_core::{KcGraph, ProbeKind};
 
@@ -564,6 +696,48 @@ mod tests {
     }
 
     #[test]
+    fn the_answers_offered_pass_the_checks_under_every_question_they_can_come_with() {
+        use crate::llm::schema::{ChoiceProbeOut, Distractor};
+        let c = sample_course();
+        for (kc, sample) in c.kcs.iter().zip(&SAMPLE_KCS) {
+            for question in sample.open.iter().chain(&sample.narrow).chain(&sample.retest) {
+                let offered = ChoiceProbeOut {
+                    question: question.to_string(),
+                    correct: sample.options[0].into(),
+                    distractors: sample.options[1..].iter().enumerate().map(|(i, t)| Distractor { text: t.to_string(), misconception: sample.misconception.filter(|_| i == 0).map(|m| m.0.to_string()) }).collect(),
+                };
+                let choices = guards::verify_choices(&offered, kc, &c.chunks).unwrap_or_else(|faults| panic!("{}: {question}\n{faults:?}", kc.slug));
+                assert_eq!(choices.options[choices.correct], sample.options[0]);
+                // The wrong answer a listed misconception leads to is marked as showing it.
+                assert_eq!(choices.misconceptions.iter().flatten().count(), usize::from(sample.misconception.is_some()), "{}", kc.slug);
+            }
+        }
+    }
+
+    #[test]
+    fn exam_bank_is_fresh_and_never_falls_back_to_writing() {
+        let c = sample_course();
+        for kc in &c.kcs {
+            let mut prior = vec![];
+            let mut keys = vec![];
+            for i in 0..8 {
+                let ctx = roles::ProbeCtx {
+                    kc, chunks: &c.chunks, kind: ProbeKind::Predict, prerequisites: vec![],
+                    active_misconceptions: vec![], narrower: i == 1, missing: vec![], retest: false,
+                    level: 0, stability_days: None, retrievability: None, lapses: 0, prior: &prior, choices: true,
+                };
+                let result = roles::probe_for_goal(&OfflineTutor::new(), &ctx, Some((i+1).min(4)), &keys);
+                if i == 7 { assert!(result.is_err()); break; }
+                let q = result.unwrap_or_else(|e| panic!("{} row {i}: {e}", kc.slug));
+                let options = q.choices.unwrap();
+                assert_eq!(options.options.len(), 4);
+                keys.push(options.options[options.correct].clone());
+                prior.push(q.question);
+            }
+        }
+    }
+
+    #[test]
     fn questions_are_not_repeated_and_run_out_into_the_template() {
         let c = sample_course();
         let tutor = OfflineTutor::new();
@@ -584,9 +758,12 @@ mod tests {
                 retrievability: None,
                 lapses: 0,
                 prior: &prior,
+                // Asking for answers to choose from changes nothing about the question.
+                choices: round % 2 == 0,
             };
             let asked = roles::probe(&tutor, &ctx).unwrap();
             assert_eq!(asked.fallback, round >= 7, "round {round}: {}", asked.question);
+            assert_eq!(asked.choices.is_some(), ctx.choices && !asked.fallback, "round {round}: {:?}", asked.rejected);
             if !asked.fallback {
                 assert!(!prior.contains(&asked.question));
             }

@@ -84,7 +84,7 @@ pub struct Verification {
 }
 
 /// Replay the log twice from nothing and compare against what was cached as
-/// the session ran. Any difference means the state is not a function of the log.
+/// the session ran, including any exact pre-upgrade prefix.
 pub fn verify(store: &Store, course: &Course) -> Res<Verification> {
     let engine = engine_for(course)?;
     let stored = store.events(course.id)?;
@@ -97,6 +97,17 @@ pub fn verify(store: &Store, course: &Course) -> Res<Verification> {
     let replayed: Vec<String> = records.iter().map(serde_json::to_string).collect::<Result<_, _>>()?;
     let cached: Vec<String> = store.cached_reviews(course.id)?.into_iter().map(|r| r.1).collect();
     if replayed != cached {
+        // Upgraded libraries can have a prefix of cached levels computed
+        // before rollback handling. Accept only an exact old replay up to
+        // the last mismatch followed by an exact current suffix. No writes.
+        if cached.len() == replayed.len() {
+            let end = replayed.iter().zip(&cached).rposition(|(a, b)| a != b).unwrap() + 1;
+            let old = engine.legacy_clock_reviews(&course.params, &events)?;
+            let prefix: Vec<_> = old.iter().take(end).map(serde_json::to_string).collect::<Result<_, _>>()?;
+            if prefix == cached[..end] {
+                return Ok(Verification { events: events.len(), reviews: records.len() });
+            }
+        }
         let at = replayed.iter().zip(&cached).position(|(x, y)| x != y).unwrap_or(replayed.len().min(cached.len()));
         return Err(format!("replay produced {} reviews, the cache has {}; first difference at review {at}", replayed.len(), cached.len()).into());
     }

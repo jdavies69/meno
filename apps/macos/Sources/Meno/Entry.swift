@@ -6,10 +6,28 @@ import SwiftUI
 /// `Meno --demo`              the app on the offline sample: no key, no network, nothing saved
 /// `Meno --snapshot <dir>`    render every screen of the demo to PNG files and exit
 /// `Meno --selftest <db>`     drive the engine on a database file with the offline model, and report
+/// `Meno --video-sample <mp4>`  render a sample video offline, or use the plan with --with-chatgpt
 @main
 enum Entry {
     static func main() {
         let arguments = CommandLine.arguments
+        if let flag = arguments.firstIndex(of: "--video-sample"), flag + 1 < arguments.count {
+            let url = URL(fileURLWithPath: arguments[flag + 1])
+            let app = NSApplication.shared
+            app.setActivationPolicy(.accessory)
+            Task { @MainActor in
+                do {
+                    guard !FileManager.default.fileExists(atPath: url.path) else { throw CocoaError(.fileWriteFileExists) }
+                    print(try await Snapshots.videoSample(to: url, usePlan: arguments.contains("--with-chatgpt")))
+                    exit(0)
+                } catch {
+                    print("Sample video failed: \(error.localizedDescription)")
+                    exit(1)
+                }
+            }
+            app.run()
+            return
+        }
         if let flag = arguments.firstIndex(of: "--snapshot"), flag + 1 < arguments.count {
             let directory = arguments[flag + 1]
             let app = NSApplication.shared

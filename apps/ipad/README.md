@@ -1,0 +1,29 @@
+# Meno on iPad
+
+The iPadOS 17 app uses the local MenoUI package, the same UniFFI bindings, Rust reducer and SQLite store as macOS. It keeps one local database in Application Support. The files picker reads documents while their security scope is available. There is no startup demo override. A hosted tutor still needs a connection to generate and grade new questions.
+
+## Build
+
+Follow the [local build checklist](../macos/scripts/APPLE-TARGETS.md). The iPad app needs the complete generation produced by `build-engine.sh --apple`. Use `--ipad-build` to check it and build the shared Meno scheme for both generic arm64 destinations without signing. A Mac-only rebuild stops if Apple slices are present. To use that set on Mac, choose `--mac-build`. If the set is stale and the iOS SDKs are missing, leave it intact and use a separate source copy for Mac work.
+
+Device sync needs a provisioned app ID and CloudKit container on the same team for both platforms. The project uses manual signing with no team selected. The example identifiers are app.meno.Meno and iCloud.app.meno.Meno. No credentials or profiles ship in this repository. The macOS bundle script accepts MENO_CLOUDKIT=1, MENO_PROFILE and MENO_SIGN_IDENTITY for a provisioned build. Ordinary ad-hoc builds keep the cloud action unavailable.
+
+## Sync and recovery
+
+On the device with your courses choose **Settings → iCloud & recovery → Review iCloud sync**. Verify the Apple Account in system settings. Review the local estimates, then choose **Confirm and sync entire library**. Repeat on the second device with the same account. Opening Settings does not contact iCloud. Reviewing checks account identity only. The first confirmation links this database to the account before import, even if the pass is interrupted. Newly enrolled local courses get independent IDs, so separately imported copies stay separate. Sync again after offline study or an interrupted exchange. No background subscriptions or automatic uploads are enabled.
+
+The displayed count includes pending V1 revisions, including recovery history. Upload bytes estimate their encoded payload before reconciliation, excluding protocol overhead. Remote size is unknown. The local sync_success_v3 table tracks the last completed exchange. A newer unconfirmed pass or pending local edits can coexist with that timestamp. Stop keeps committed imports and confirmed uploads. Review again to resume after reconnecting, freeing space or returning to the original account. **Recover a copy offline** creates a separate course that can be archived to back out.
+
+Sync covers all courses, including archived ones, their source material, model-generated content, transcripts and progress. Provider credentials, sign-in data and local preferences are excluded. The app binds a database to the first CloudKit user identity and refuses a different one. The private MenoHistoryV1 zone holds immutable MenoRevision records with one history asset each. The record name is its SHA-256 digest. The V1 wire format and zone are unchanged. Each new revision is still a full course snapshot. Large courses and initial transfers may exceed iCloud storage or record limits.
+
+The incremental client adds local SQLite tables suffixed _v2. They store a per-database pass ID, owner, securely archived zone cursor (ck1), staged records, upload receipts, graph indexes and recovery summaries. A pass journals local changes and fetches up to 32 record headers per page. Only an exact echo of a confirmed save can skip the asset fetch during incremental sync. Assets are read individually. A new zone or expired token triggers a complete scan. A missing parent, bad asset or unsupported version stops the pass without advancing the cursor. Retry after the missing data arrives. The course projection, validated staged records, server inventory and cursor commit together. The next pass discards abandoned staging. Uploads proceed parent first and record one receipt per confirmed save. Physical record loss queues a repair from retained local history. Only explicit tombstones remove courses.
+
+Clients that understand the same V1 revision and study events can exchange history. Older clients still transfer the whole library and ignore the local cursor. A client unable to interpret a newer study event must be upgraded. No database, server record or history cleanup is performed on downgrade.
+
+See [the device validation checklist](../../docs/sync-device-checklist.md) for the signing and transport checks that host fixtures cannot cover.
+
+The SQLite journal stores version 1 snapshots and their parent hashes. Local work is captured before import. Invalid versions, incomplete ancestry, duplicate event IDs, invalid source anchors and failed replays abort the transaction. The reducer rebuilds review rows at their closing event positions. Event sequence numbers are local and can change during import.
+
+Concurrent branches are ordered by event count and then revision hash. Independent study attempts can be appended as intact branches after a shared tutoring history and checked by replay. Conflicting answers, repeated questions and incompatible edits retain alternate versions for recovery. The selected projection is deterministic across delivery orders. A course deletion wins over stale edits. Missing CloudKit records never stand for deletions. Earlier revisions remain available, including the last local state before deleting a synced course. **Recover a copy** creates a separate course with its own identity. There is no permanent cloud purge or retention limit in this version.
+
+Use the current engine on all devices. Old courses default to Deeper understanding. Older binaries cannot consume new study-goal events. The local self-test uses only disposable stores and a synthetic account string. It never invokes CloudKit.

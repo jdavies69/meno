@@ -36,14 +36,14 @@ fn accuracy(d: &Diagnostic, truth: &[bool]) -> f64 {
 fn place(g: &KcGraph, truth: &[bool], cfg: &DiagCfg, rng: &mut Rng) -> (u32, f64, f64) {
     let mut adaptive = Diagnostic::new(g, cfg, rng.next_u64());
     while let Some(k) = adaptive.next_question(cfg) {
-        adaptive.observe(g, cfg, k, noisy(truth[k], cfg, rng));
+        adaptive.observe(g, cfg, k, noisy(truth[k], cfg, rng), 0);
     }
     let asked = adaptive.asked();
     // A fixed quiz: the same number of questions, spread evenly from easy to hard.
     let mut fixed = Diagnostic::new(g, cfg, rng.next_u64());
     for i in 0..asked as usize {
         let k: Kc = g.topo()[(2 * i + 1) * g.len() / (2 * asked as usize)];
-        fixed.observe(g, cfg, k, noisy(truth[k], cfg, rng));
+        fixed.observe(g, cfg, k, noisy(truth[k], cfg, rng), 0);
     }
     (asked, accuracy(&adaptive, truth), accuracy(&fixed, truth))
 }

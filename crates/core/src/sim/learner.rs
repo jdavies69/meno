@@ -124,6 +124,7 @@ impl Learner {
             latency_ms: think_ms + chars * 250,
             answer_chars: chars,
             confidence: None,
+            options: 0,
         }
     }
 

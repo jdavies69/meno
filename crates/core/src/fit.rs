@@ -1,7 +1,6 @@
 //! Fitting FSRS parameters to a learner's own explicit review history.
 
-use crate::graph::Kc;
-use crate::memory::{DAY_MS, Ts};
+use crate::memory::days_between;
 use crate::state::ReviewRecord;
 use fsrs::{ComputeParametersInput, FSRS, FSRSItem, FSRSReview};
 use std::collections::BTreeMap;
@@ -10,27 +9,21 @@ use std::collections::BTreeMap;
 /// history before it. Implicit credit is not in here: FSRS is fitted to what
 /// was observed.
 pub fn training_items(records: &[ReviewRecord]) -> (Vec<FSRSItem>, Vec<i64>) {
-    let mut by_kc: BTreeMap<Kc, Vec<(Ts, u32)>> = BTreeMap::new();
+    // Replay order is causal. Sorting by device time could train on a later
+    // answer before the one it followed, including across different cards.
+    let mut by_kc = BTreeMap::new();
+    let mut items = Vec::new();
+    let mut ids = Vec::new();
     for r in records {
-        by_kc.entry(r.kc).or_default().push((r.ts, r.rating as u32));
-    }
-    // (time of the review, kc, history up to and including it)
-    let mut items: Vec<(Ts, Kc, FSRSItem)> = Vec::new();
-    for (kc, mut revs) in by_kc {
-        revs.sort_by_key(|r| r.0);
-        let mut history: Vec<FSRSReview> = Vec::new();
-        for (i, &(ts, rating)) in revs.iter().enumerate() {
-            let delta_t = if i == 0 { 0.0 } else { ((ts - revs[i - 1].0) as f64 / DAY_MS) as f32 };
-            history.push(FSRSReview { rating, delta_t });
-            if i > 0 {
-                items.push((ts, kc, FSRSItem { reviews: history.clone() }));
-            }
+        let (last, history) = by_kc.entry(r.kc).or_insert_with(|| (r.ts, Vec::new()));
+        history.push(FSRSReview { rating: r.rating as u32, delta_t: days_between(*last, r.ts) as f32 });
+        *last = r.ts;
+        if history.len() > 1 {
+            items.push(FSRSItem { reviews: history.clone() });
+            ids.push(r.kc as i64);
         }
     }
-    // Oldest first: the optimiser weights recent reviews more.
-    items.sort_by_key(|i| (i.0, i.1));
-    let ids = items.iter().map(|i| i.1 as i64).collect();
-    (items.into_iter().map(|i| i.2).collect(), ids)
+    (items, ids)
 }
 
 #[derive(Clone, Copy, Debug)]
