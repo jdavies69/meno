@@ -1,0 +1,375 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Meno — Socratic study and spaced repetition</title>
+  <meta name="description" content="Study an article, your notes, or a topic. Answer questions in your own words, work through follow-ups, and review each concept right before you forget it. Free and open source for macOS, iPad, and CLI.">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Meno — Socratic study and spaced repetition">
+  <meta property="og:description" content="Answer in your own words, work through follow-ups, and track what you understand across courses. Built in Rust and SwiftUI.">
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="navigation">
+    <div class="navigation-inner page-width">
+      <a class="brand" href="#">
+        <svg class="brand-mark" viewBox="0 0 64 64" aria-hidden="true">
+          <defs><clipPath id="nav-sq"><rect x="7" y="7" width="50" height="50"/></clipPath></defs>
+          <line x1="32" y1="7" x2="32" y2="57" stroke="currentColor" stroke-opacity="0.18" stroke-width="1.4"/>
+          <line x1="7" y1="32" x2="57" y2="32" stroke="currentColor" stroke-opacity="0.18" stroke-width="1.4"/>
+          <polygon points="32,7 57,32 32,57 7,32" fill="currentColor" fill-opacity="0.06"/>
+          <g clip-path="url(#nav-sq)">
+            <polygon points="32,7 57,32 32,57 7,32" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linejoin="miter"/>
+            <line x1="7" y1="32" x2="32" y2="7" stroke="#2563eb" stroke-width="3.8"/>
+          </g>
+          <rect x="7" y="7" width="50" height="50" fill="none" stroke="currentColor" stroke-width="4" stroke-linejoin="miter"/>
+        </svg>
+        <span>Meno</span>
+      </a>
+      <nav class="navigation-links" aria-label="Site">
+        <a href="#how-it-works">How it works</a>
+        <a class="hide-mobile" href="#skill-map">Skill map</a>
+        <a class="hide-mobile" href="#videos">Video lessons</a>
+        <a href="#get-started">Get started</a>
+        <a class="source-link" href="https://github.com/jdavies69/meno" title="Meno on GitHub">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>
+          <span>GitHub</span>
+        </a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="page-width">
+        <p class="hero-lead">Build real recall from an article, a PDF, your notes, or a topic — with questions you answer in your own words and reviews scheduled right before you forget.</p>
+
+        <div class="hero-lockup">
+          <h1 class="hero-title">Meno</h1>
+          <svg class="hero-mark" viewBox="0 0 64 64" aria-hidden="true">
+            <defs><clipPath id="hero-sq"><rect x="7" y="7" width="50" height="50"/></clipPath></defs>
+            <line x1="32" y1="7" x2="32" y2="57" stroke="currentColor" stroke-opacity="0.16" stroke-width="1.3"/>
+            <line x1="7" y1="32" x2="57" y2="32" stroke="currentColor" stroke-opacity="0.16" stroke-width="1.3"/>
+            <polygon points="32,7 57,32 32,57 7,32" fill="currentColor" fill-opacity="0.055"/>
+            <g clip-path="url(#hero-sq)">
+              <polygon points="32,7 57,32 32,57 7,32" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linejoin="miter"/>
+              <line x1="7" y1="32" x2="32" y2="7" stroke="#2563eb" stroke-width="3.6"/>
+            </g>
+            <rect x="7" y="7" width="50" height="50" fill="none" stroke="currentColor" stroke-width="3.8" stroke-linejoin="miter"/>
+          </svg>
+        </div>
+
+        <div class="hero-access">
+          <p class="hero-descriptor">Socratic study and<br>spaced repetition</p>
+          <div class="hero-actions">
+            <div class="button-row">
+              <a class="button" href="#get-started">Try offline demo &darr;</a>
+              <a class="button button-secondary" href="https://github.com/jdavies69/meno">View source &rarr;</a>
+            </div>
+            <div class="platforms" aria-label="Available platforms">
+              <span>macOS</span><span>iPad</span><span>CLI</span>
+            </div>
+          </div>
+          <p class="access-terms">Free and open source under MIT. Runs offline with the built-in Raft demo, or connects to your ChatGPT plan, Anthropic/OpenAI key, or custom endpoint.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="how-it-works" class="chapter">
+      <div class="page-width chapter-row">
+        <div class="prose">
+          <div class="section-heading">
+            <h2><span class="section-number">I.</span>The idea</h2>
+          </div>
+          <p>Rereading notes feels productive until you try to explain the idea without looking. Flashcards test recall, but they flatten real subjects into isolated prompts.</p>
+          <p>Meno turns any article, PDF, folder of notes, or topic into a <strong>prerequisite graph of concepts</strong> anchored to the source text. Instead of lecturing first, it asks a question in your own words, checks your reasoning against the passage, and narrows in with targeted follow-ups when part of the idea is missing.</p>
+          <p>When a concept is still murky, you can ask a direct question about the passage on screen — answered strictly from the source with verbatim quotes, or declined when the text does not cover it.</p>
+        </div>
+        <figure class="app-figure">
+          <div class="window-frame">
+            <div class="window-chrome" aria-hidden="true">
+              <span class="window-dot"></span><span class="window-dot"></span><span class="window-dot"></span>
+              <span class="window-title">Meno — Raft consensus</span>
+            </div>
+            <div class="window-viewport crop-study">
+              <img src="assets/study-followup.png" alt="Meno asking a Socratic follow-up question in light mode after a partial answer on Log matching in the Raft consensus course.">
+            </div>
+          </div>
+          <figcaption>A partial answer narrows into a focused follow-up while keeping your earlier exchange in view.</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section class="chapter">
+      <div class="page-width">
+        <div class="section-heading">
+          <h2><span class="section-number">II.</span>How a session works</h2>
+        </div>
+
+        <ol class="phase-list">
+          <li class="phase-row chapter-row centered">
+            <div class="prose">
+              <h3><span class="phase-number">i)</span>Place where you actually are</h3>
+              <p>Every new course starts with a short diagnostic over its prerequisite graph. Answer well on a higher concept and Meno infers the foundations underneath; miss one and it steps back to find the real starting edge.</p>
+              <p>If you have already mastered related ideas in another course, Meno matches your cross-course record up front so placement begins from what you already know — without gifting unearned credit.</p>
+            </div>
+            <figure class="diagram-plate">
+              <svg viewBox="0 0 640 248" role="img" aria-label="Placement diagram showing known prerequisite nodes, a cobalt starting edge at Leader completeness, and a dashed carried-knowledge link from other courses.">
+                <defs>
+                  <marker id="arr-muted" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                    <path d="M 1 1.5 L 8.5 5 L 1 8.5" fill="none" stroke="#9ca3af" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+                  </marker>
+                  <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                    <path d="M 1 1.5 L 8.5 5 L 1 8.5" fill="none" stroke="#2563eb" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+                  </marker>
+                </defs>
+
+                <!-- Starting boundary band -->
+                <rect x="268" y="14" width="166" height="220" rx="10" fill="rgba(37, 99, 235, 0.05)" stroke="rgba(37, 99, 235, 0.25)" stroke-dasharray="4 4"/>
+                <text x="351" y="34" text-anchor="middle" fill="#2563eb" font-family="SFMono-Regular, Menlo, monospace" font-size="10.5" font-weight="600">STARTING EDGE</text>
+
+                <!-- Edges -->
+                <path d="M 176 74 L 280 74" fill="none" stroke="#9ca3af" stroke-width="1.5" marker-end="url(#arr-muted)"/>
+                <path d="M 176 172 L 280 172" fill="none" stroke="#9ca3af" stroke-width="1.5" marker-end="url(#arr-muted)"/>
+                <path d="M 176 82 C 228 82, 232 166, 280 166" fill="none" stroke="#d1d5db" stroke-width="1.4" marker-end="url(#arr-muted)"/>
+                <path d="M 422 74 C 455 74, 458 118, 486 118" fill="none" stroke="#2563eb" stroke-width="1.6" marker-end="url(#arr-blue)"/>
+                <path d="M 422 172 C 455 172, 458 128, 486 128" fill="none" stroke="#2563eb" stroke-width="1.6" marker-end="url(#arr-blue)"/>
+
+                <!-- Node: Quorum intersection (Inferred) -->
+                <rect x="20" y="46" width="156" height="56" rx="9" fill="#ffffff" stroke="#4a45c4" stroke-width="1.4" stroke-dasharray="4 3"/>
+                <text x="34" y="69" fill="#142038" font-family="-apple-system, sans-serif" font-size="12.5" font-weight="600">Quorum majority</text>
+                <text x="34" y="88" fill="#4a45c4" font-family="SFMono-Regular, Menlo, monospace" font-size="10.5">inferred · skip</text>
+
+                <!-- Node: Term numbers (Carried) -->
+                <rect x="20" y="144" width="156" height="56" rx="9" fill="#ffffff" stroke="#1f7a3a" stroke-width="1.5"/>
+                <text x="34" y="167" fill="#142038" font-family="-apple-system, sans-serif" font-size="12.5" font-weight="600">Term numbers</text>
+                <text x="34" y="186" fill="#1f7a3a" font-family="SFMono-Regular, Menlo, monospace" font-size="10.5">✓ known · carried</text>
+
+                <!-- Node: Split vote (Passed) -->
+                <rect x="284" y="46" width="138" height="56" rx="9" fill="#ffffff" stroke="#1f7a3a" stroke-width="1.5"/>
+                <text x="298" y="69" fill="#142038" font-family="-apple-system, sans-serif" font-size="12.5" font-weight="600">Split votes</text>
+                <text x="298" y="88" fill="#1f7a3a" font-family="SFMono-Regular, Menlo, monospace" font-size="10.5">✓ probed</text>
+
+                <!-- Node: Log matching (Start here) -->
+                <rect x="284" y="144" width="138" height="56" rx="9" fill="#ffffff" stroke="#2563eb" stroke-width="2"/>
+                <text x="298" y="167" fill="#142038" font-family="-apple-system, sans-serif" font-size="12.5" font-weight="600">Log matching</text>
+                <text x="298" y="186" fill="#2563eb" font-family="SFMono-Regular, Menlo, monospace" font-size="10.5">→ start here</text>
+
+                <!-- Node: Leader completeness (Locked) -->
+                <rect x="490" y="95" width="132" height="56" rx="9" fill="#f5f6f8" stroke="#d1d5db" stroke-width="1.3"/>
+                <text x="504" y="118" fill="#6b7280" font-family="-apple-system, sans-serif" font-size="12.5" font-weight="600">Leader safety</text>
+                <text x="504" y="137" fill="#9ca3af" font-family="SFMono-Regular, Menlo, monospace" font-size="10.5">next layer</text>
+              </svg>
+            </figure>
+          </li>
+
+          <li class="phase-row chapter-row centered">
+            <div class="prose">
+              <h3><span class="phase-number">ii)</span>Probe, apply, and verify</h3>
+              <p>Questions rotate across recall, explanation, edge cases, connections to prerequisites, and concrete <strong>Apply</strong> cases for procedures (complete with step-by-step worked solutions shown afterward).</p>
+              <p>The Rust engine verifies every grader claim against exact quotes in your answer — an ungrounded pass is struck before it can inflate mastery. When an answer is partial, Meno follows up on the specific gap instead of giving the answer away.</p>
+            </div>
+            <figure class="diagram-plate">
+              <svg viewBox="0 0 640 248" role="img" aria-label="Socratic study loop: Question to Answer in your words to Quote-verified grading, branching either to Pass and schedule or Narrower follow-up, and finally Reveal source and ask.">
+                <defs>
+                  <marker id="arr-ink" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                    <path d="M 1 1.5 L 8.5 5 L 1 8.5" fill="none" stroke="#142038" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+                  </marker>
+                  <marker id="arr-warn" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                    <path d="M 1 1.5 L 8.5 5 L 1 8.5" fill="none" stroke="#9a5a00" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+                  </marker>
+                </defs>
+
+                <!-- Step 1 -->
+                <rect x="24" y="34" width="160" height="58" rx="9" fill="#ffffff" stroke="#142038" stroke-width="1.5"/>
+                <text x="38" y="57" fill="#142038" font-family="-apple-system, sans-serif" font-size="12.5" font-weight="600">1. Probe or Apply</text>
+                <text x="38" y="76" fill="#6b7280" font-family="SFMono-Regular, Menlo, monospace" font-size="10.5">no hints · no leaks</text>
+
+                <path d="M 184 63 L 228 63" fill="none" stroke="#142038" stroke-width="1.5" marker-end="url(#arr-ink)"/>
+
+                <!-- Step 2 -->
+                <rect x="234" y="34" width="166" height="58" rx="9" fill="#ffffff" stroke="#142038" stroke-width="1.5"/>
+                <text x="248" y="57" fill="#142038" font-family="-apple-system, sans-serif" font-size="12.5" font-weight="600">2. Your own words</text>
+                <text x="248" y="76" fill="#6b7280" font-family="SFMono-Regular, Menlo, monospace" font-size="10.5">free text or 4-choice</text>
+
+                <path d="M 400 63 L 444 63" fill="none" stroke="#142038" stroke-width="1.5" marker-end="url(#arr-ink)"/>
+
+                <!-- Step 3 -->
+                <rect x="450" y="34" width="166" height="58" rx="9" fill="#ffffff" stroke="#2563eb" stroke-width="1.8"/>
+                <text x="464" y="57" fill="#142038" font-family="-apple-system, sans-serif" font-size="12.5" font-weight="600">3. Verified mark</text>
+                <text x="464" y="76" fill="#2563eb" font-family="SFMono-Regular, Menlo, monospace" font-size="10.5">Rust checks quotes</text>
+
+                <!-- Partial branch down-left -->
+                <path d="M 494 92 L 494 128 L 284 128 L 284 150" fill="none" stroke="#9a5a00" stroke-width="1.5" marker-end="url(#arr-warn)"/>
+                <rect x="330" y="116" width="106" height="22" rx="11" fill="#fafaf8" stroke="rgba(154,90,0,0.35)"/>
+                <text x="383" y="131" text-anchor="middle" fill="#9a5a00" font-family="SFMono-Regular, Menlo, monospace" font-size="10.5">partial / gap</text>
+
+                <rect x="196" y="156" width="176" height="58" rx="9" fill="#ffffff" stroke="#9a5a00" stroke-width="1.5"/>
+                <text x="210" y="179" fill="#142038" font-family="-apple-system, sans-serif" font-size="12.5" font-weight="600">Narrower follow-up</text>
+                <text x="210" y="198" fill="#9a5a00" font-family="SFMono-Regular, Menlo, monospace" font-size="10.5">targets missing point</text>
+
+                <!-- Loop back from follow-up to answer -->
+                <path d="M 196 185 L 104 185 L 104 98" fill="none" stroke="#9a5a00" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arr-warn)"/>
+
+                <!-- Closed branch down-right -->
+                <path d="M 556 92 L 556 150" fill="none" stroke="#1f7a3a" stroke-width="1.5" marker-end="url(#arr-ink)"/>
+                <rect x="444" y="156" width="172" height="58" rx="9" fill="#ffffff" stroke="#1f7a3a" stroke-width="1.5"/>
+                <text x="458" y="179" fill="#142038" font-family="-apple-system, sans-serif" font-size="12.5" font-weight="600">Source + worked steps</text>
+                <text x="458" y="198" fill="#1f7a3a" font-family="SFMono-Regular, Menlo, monospace" font-size="10.5">ask passage · update FSRS</text>
+              </svg>
+            </figure>
+          </li>
+
+          <li class="phase-row chapter-row centered">
+            <div class="prose">
+              <h3><span class="phase-number">iii)</span>Review right before you forget</h3>
+              <p>Scheduling runs on <strong>FSRS</strong> combined with <strong>FIRe</strong> (Fractional Implicit Repetition). Answering an advanced concept cleanly flows fractional review credit back to its prerequisites, so you spend time on what is actually fading instead of drilling solved basics.</p>
+            </div>
+            <figure class="app-figure">
+              <div class="window-frame">
+                <div class="window-chrome" aria-hidden="true">
+                  <span class="window-dot"></span><span class="window-dot"></span><span class="window-dot"></span>
+                  <span class="window-title">Meno — Evaluation &amp; implicit credit</span>
+                </div>
+                <div class="window-viewport crop-credit">
+                  <img src="assets/study-credit.png" alt="Meno evaluation screen showing Good rating, Level 3 to 4 Independent, Next review in 2.5 days, implicit practice credit flowing to four prerequisite concepts, and highlighted source passage.">
+                </div>
+              </div>
+              <figcaption>Passing Leader completeness refreshes its four prerequisites automatically and highlights the exact passage in your source.</figcaption>
+            </figure>
+          </li>
+        </ol>
+      </div>
+    </section>
+
+    <section id="skill-map" class="chapter">
+      <div class="page-width chapter-row">
+        <div class="prose">
+          <div class="section-heading">
+            <h2><span class="section-number">III.</span>Skill map &amp; memory across courses</h2>
+          </div>
+          <p>Every course has a live skill map showing what is due, what you have mastered, how concepts depend on one another, and the exact source passage behind each node.</p>
+          <p>Need to focus before a test? Switch a course’s study goal to <strong>Exam readiness</strong> for four-option drills, or set whole areas aside without losing what you already learned. You can also append new notes, links, or an exam syllabus to an existing course at any time.</p>
+          <p>Across all your courses, Meno maintains a derived <strong>cross-course record</strong> (<code>What you understand</code> in the app, <code>meno known</code> in the CLI) by replaying your study history — so each new course starts with context from everything you have already proved.</p>
+
+          <dl class="meta-list">
+            <div class="meta-item">
+              <dt>Mastery gates</dt>
+              <dd>Reaching level 5 requires unassisted recall, edge cases, and explaining why.</dd>
+            </div>
+            <div class="meta-item">
+              <dt>Cross-course record</dt>
+              <dd>Replayed directly from SQLite logs — nothing duplicated, always in sync.</dd>
+            </div>
+          </dl>
+        </div>
+        <figure class="app-figure">
+          <div class="window-frame">
+            <div class="window-chrome" aria-hidden="true">
+              <span class="window-dot"></span><span class="window-dot"></span><span class="window-dot"></span>
+              <span class="window-title">Meno — Skill map</span>
+            </div>
+            <div class="window-viewport">
+              <img src="assets/skill-map.png" alt="Meno skill map in light mode showing six Raft concepts, weighted prerequisite edges, mastery level 4 of 5, stability 4.7 days, and highlighted source text.">
+            </div>
+          </div>
+          <figcaption>Prerequisite graph with edge weights, FSRS stability, mastery gates, and source highlights.</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section id="videos" class="chapter">
+      <div class="page-width chapter-row">
+        <div class="prose">
+          <div class="section-heading">
+            <h2><span class="section-number">IV.</span>Video lessons, Mac &amp; iPad</h2>
+          </div>
+          <p>On macOS, Meno can turn a course overview, a personalized review of your recent mistakes, or any single concept into an <strong>animated, narrated diagram video</strong> — rendered locally in Meno’s own typography and colors with an Apple system voice.</p>
+          <p>Pause anytime to ask a question against that scene’s passage, check the source, or run a private self-check that never affects your schedule. Videos save locally for offline replay and export as 720p MP4s, and you can swap voices later without making another model call.</p>
+          <p>The macOS app, <strong>iPad app</strong>, and terminal CLI all share the same Rust engine and SQLite format. Provisioned Mac and iPad builds support manual, append-only iCloud sync with deterministic branch recovery — study history stays local until you choose to sync.</p>
+        </div>
+
+        <div class="figure-stack">
+          <figure class="app-figure">
+            <div class="window-frame">
+              <div class="window-chrome" aria-hidden="true">
+                <span class="window-dot"></span><span class="window-dot"></span><span class="window-dot"></span>
+                <span class="window-title">Meno — Courses</span>
+              </div>
+              <div class="window-viewport crop-courses">
+                <img src="assets/courses.png" alt="Meno courses list in light mode showing a 90,783-character Raft PDF being processed in parts in the background while you keep studying.">
+              </div>
+            </div>
+            <figcaption>Drop PDFs, web links, Markdown, Word docs, or folders — keep studying while long sources build in the background.</figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <section id="terms" class="chapter">
+      <div class="page-width">
+        <div class="section-heading">
+          <h2><span class="section-number">V.</span>Local-first &amp; transparent</h2>
+        </div>
+        <div class="prose prose-wide">
+          <p>Meno is free, open-source software under the <strong>MIT License</strong>. There is no Meno account, subscription, or API markup.</p>
+          <p>Your courses, transcripts, and review schedules live in a single local <strong>SQLite</strong> database. API keys and ChatGPT sign-in tokens stay in the macOS Keychain. The built-in Raft demo runs completely offline with no key required.</p>
+          <p>When studying your own material, Meno sends course passages, your answers, and (when creating a new course) up to 150 mastered concept statements to whichever model provider you configure — your ChatGPT plan, an Anthropic or OpenAI API key, or a custom OpenAI-compatible endpoint. Video lessons on Mac use GPT-6.3 Astra on your connected ChatGPT plan and never fall back to API billing.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="get-started" class="install-section">
+      <div class="page-width">
+        <div class="section-heading">
+          <h2>Get started</h2>
+        </div>
+        <p class="prose">Build from source on macOS 14+ or try the offline Raft demo in your terminal with stable Rust.</p>
+
+        <div class="install-grid">
+          <div class="install-card">
+            <span class="install-card-eyebrow">macOS App (SwiftUI + Rust)</span>
+            <h3>Build &amp; run Meno.app</h3>
+            <p>Requires macOS 14+, stable Rust, and Xcode Command Line Tools. Omit <code>--args --demo</code> to study your own material.</p>
+            <pre class="code-block">git clone https://github.com/jdavies69/meno.git
+cd meno
+./apps/macos/scripts/bundle.sh --engine
+open apps/macos/build/Meno.app --args --demo</pre>
+          </div>
+
+          <div class="install-card">
+            <span class="install-card-eyebrow">Terminal CLI (Offline Demo)</span>
+            <h3>Try it in 30 seconds</h3>
+            <p>Runs completely offline with the built-in Raft course. Type <code>idk</code> to reveal the source, or <code>:map</code> to inspect progress.</p>
+            <pre class="code-block">cargo run --locked -p meno -- demo
+
+<span class="comment"># Or install for your own courses:</span>
+cargo install --locked --path crates/cli
+meno start "how rainbows form"</pre>
+          </div>
+        </div>
+
+        <div class="install-footer">
+          <span>Looking for iPad + manual iCloud sync? See the <a class="inline-link" href="https://github.com/jdavies69/meno/blob/main/apps/ipad/README.md">iPad setup guide</a>.</span>
+          <a class="button" href="https://github.com/jdavies69/meno">Open repository on GitHub &rarr;</a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="footer-inner page-width">
+      <div class="footer-links">
+        <span>MIT License</span>
+        <a href="https://github.com/jdavies69/meno">Source</a>
+        <a href="https://github.com/jdavies69/meno/blob/main/DESIGN.md">Engine Design</a>
+        <a href="https://github.com/jdavies69/meno/blob/main/CONTRIBUTING.md">Contributing</a>
+        <a href="https://github.com/jdavies69/meno/blob/main/SECURITY.md">Security</a>
+      </div>
+      <span>Meno · Rust + SwiftUI</span>
+    </div>
+  </footer>
+</body>
+</html>
