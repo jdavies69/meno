@@ -770,19 +770,29 @@ struct FlowRow: Layout {
 
     private func arrange(width: CGFloat, subviews: Subviews) -> (origins: [CGPoint], size: CGSize) {
         var origins: [CGPoint] = []
+        var heights: [CGFloat] = []
+        var rowStart = 0
         var (x, y, rowHeight, widest): (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
+        // A label beside taller buttons sits level with their text.
+        func centreRow() {
+            for index in rowStart..<origins.count { origins[index].y += (rowHeight - heights[index]) / 2 }
+            rowStart = origins.count
+        }
         for subview in subviews {
             let size = subview.sizeThatFits(.unspecified)
             if x > 0 && x + size.width > width {
+                centreRow()
                 x = 0
                 y += rowHeight + spacing
                 rowHeight = 0
             }
             origins.append(CGPoint(x: x, y: y))
+            heights.append(size.height)
             x += size.width + spacing
             rowHeight = max(rowHeight, size.height)
             widest = max(widest, x - spacing)
         }
+        centreRow()
         return (origins, CGSize(width: widest, height: y + rowHeight))
     }
 }

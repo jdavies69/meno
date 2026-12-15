@@ -721,17 +721,19 @@ being caught, so the declaration cannot go stale.
   answer is cut to partial and a narrower question follows. A case with no
   number in its result has no check beyond the grader. The working of a
   question that was followed by a narrower one is never shown.
-- The matcher has been run with scripted models only. How often a real model
-  calls two statements the same when they are not, and how many placement
-  questions carrying saves, are unmeasured. The record does not reach a course
-  that already exists: one built before this, material added to a course
+- The matcher has been run against a real model on two short texts, three times
+  each, with two concepts on record. It found the two real overlaps and no
+  others in the first (11 concepts), and none in the second (10 concepts), which
+  only used similar words. That is too few to give an error rate, and how many
+  placement questions carrying saves is unmeasured. The record does not reach a
+  course that already exists: one built before this, material added to a course
   later, and a course whose placement has started or was skipped all start as
-  they did. Recall is recorded with a match and not used: something mastered
-  and since forgotten counts as much as something fresh, and the check within
-  a day is what catches it. The record is read by replaying every course each
-  time it is asked for. A build that reads `carried` events or `apply`
-  questions from the log is needed on every device that syncs it; an older one
-  cannot read them.
+  they did. Recall is recorded with a match and not used: something mastered and
+  since forgotten counts as much as something fresh, and the check within a day
+  is what catches it. The record is read by replaying every course each time it
+  is asked for. A build that reads `carried` events or `apply` questions from
+  the log is needed on every device that syncs it; an older one cannot read
+  them.
 - Asking a question has been run against a real model on 12 questions over
   6 one-paragraph passages (section 5), all handled correctly. A quote found
   in the source shows the answer points at the passage, not that it follows
