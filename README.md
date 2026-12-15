@@ -1,15 +1,45 @@
-# Meno
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/banner-light.svg">
+    <img src="docs/assets/banner-light.svg" alt="Meno" width="520">
+  </picture>
+</p>
 
-[![CI](https://github.com/jdavies69/meno/actions/workflows/ci.yml/badge.svg)](https://github.com/jdavies69/meno/actions/workflows/ci.yml)
-[![MIT License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+<p align="center"><strong>Socratic study and spaced repetition for macOS, iPad, and the terminal.</strong></p>
 
-Meno is a macOS app and command-line tool for studying an article, your notes, or a topic. Answer questions in your own words, work through follow-ups, and review each concept when it’s due.
+<p align="center">
+  <a href="https://jdavies69.github.io/meno/">Website</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#get-started">Get started</a> ·
+  <a href="#video-lessons-on-mac">Video lessons</a> ·
+  <a href="DESIGN.md">Engine design</a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/jdavies69/meno/actions/workflows/ci.yml"><img src="https://github.com/jdavies69/meno/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2563eb" alt="MIT License"></a>
+</p>
+
+Meno turns an article, a PDF, your notes, or a topic into a prerequisite graph of concepts. Answer questions in your own words, work through follow-ups when part of an idea is missing, and review each concept right before you forget it.
 
 ![Meno asking a follow-up question in the built-in Raft course](docs/screenshots/study.png)
 
-## Try the offline demo
+## How it works
 
-Install [stable Rust](https://rustup.rs/), then clone the repository.
+1. **Ingest any material.** Paste a link, drop PDFs, Markdown, Word, RTF, HTML, or folders of notes, or name a topic. Long sources (up to ~130 pages) are extracted in parts while you keep studying.
+2. **Place where you actually are.** Each new course opens with a short diagnostic over its prerequisite graph, seeded by your cross-course record (`What you understand` / `meno known`) so you start at the real edge of what you know.
+3. **Probe, apply, and verify.** Questions rotate across recall, explanation, edge cases, prerequisite connections, and worked **Apply** problems for procedures. The Rust engine verifies every grader claim against exact quotes in your answer and narrows in with follow-ups on gaps.
+4. **Ask the source.** Once a passage is shown, ask a direct question about it — answered strictly from that passage with verbatim quotes, or declined when the text does not cover it.
+5. **Review on FSRS + FIRe.** Passing an advanced concept flows fractional implicit review credit back to its prerequisites, so you spend time on what is actually fading.
+
+![Meno’s skill map showing six concepts, prerequisites, stability, and source highlights](docs/screenshots/skill-map.png)
+
+## Get started
+
+### Offline terminal demo
+
+Install [stable Rust](https://rustup.rs/), clone the repo, and run the built-in Raft course offline (no API key or network required):
 
 ```sh
 git clone https://github.com/jdavies69/meno.git
@@ -17,90 +47,66 @@ cd meno
 cargo run --locked -p meno -- demo
 ```
 
-The demo includes a sample course and runs offline once built. Answer a question, type `idk` to see the source, or type `:map` to see your progress.
+Answer in your own words, type `idk` to reveal the source, or type `:map` to see your progress.
 
 ### macOS app
 
-Build on macOS 14 or later with stable Rust and the Xcode Command Line Tools. Run `xcode-select --install` if the tools are missing.
+Requires macOS 14+, stable Rust, and Xcode Command Line Tools (`xcode-select --install`).
 
 ```sh
 ./apps/macos/scripts/bundle.sh --engine
 open apps/macos/build/Meno.app --args --demo
 ```
 
-The build produces a locally signed app. Omit `--args --demo` to use your own courses. In **Settings**, choose **Continue with ChatGPT** to use eligible plan usage, or choose **Use an API key** and paste an OpenAI or Anthropic key. Meno detects recognized keys and checks the connection before saving. For a custom endpoint, open **Advanced**.
+Omit `--args --demo` to study your own courses. In **Settings**, choose **Continue with ChatGPT** to use eligible plan usage, or **Use an API key** for OpenAI, Anthropic, or a custom OpenAI-compatible endpoint under **Advanced**.
 
-Click **Meno** in the top bar to add material. There is one box for everything: type a topic, paste a link or your notes, or drop files and folders onto it, then press Return. Meno works out which it was given and says so under the box. Links to web pages and to PDFs both work, and dropped files can be text, Markdown, PDF, RTF, HTML, or Word. Several files become one course.
+![Meno’s course list while a long PDF is read in parts](docs/screenshots/courses.png)
 
-Building a course takes a few model calls and can take minutes. You can go back to a course you already have and keep studying while it builds; the top bar shows that a build is running and tells you when the new course is ready. **Cancel** stops a build and saves nothing.
+- **Courses & editing:** Click **Meno** in the top bar to add material. Use a course’s **…** menu to add more notes or an exam syllabus, switch its study goal to **Exam readiness** (four-option drills), rename, archive, or delete it.
+- **Set areas aside:** Open **Skill map** to set an area or concept aside without losing what you already learned; **Bring back** restores it anytime.
+- **Rebuilding during development:** macOS ties saved Keychain credentials to the exact build signature; see [Contributing](CONTRIBUTING.md#keychain-prompts-after-a-rebuild) to avoid repeated prompts.
 
-![Meno’s course list while a long PDF is read in parts, with one course archived](docs/screenshots/courses.png)
-
-The top bar holds everything else: the course menu switches between courses, **Skill map** shows your progress, and **End** closes a sitting. Each course in the list has a **…** menu to add to it, rename it, archive it, or delete it. **Add to this course** (also in the course menu) points the input box at that course: give it more notes, a link or a file, say what else it should cover, or paste an outline such as an exam's content list. The course keeps everything you have already studied in it. If a course is more than you want right now, open **Skill map** and set an area or a single concept aside: nothing is asked about it and it is not counted, what you have learned about it is kept, and **Bring back** returns it. Archiving hides a course and keeps its history, so you can restore it later from **Archived** at the bottom of the list. Deleting a synced course leaves its earlier versions available for recovery. Deleting an unsynced course is permanent.
-
-macOS ties a saved API key to the exact build that stored it, so after you rebuild the app it asks once for permission to read the key again. See [Contributing](CONTRIBUTING.md#keychain-prompts-after-a-rebuild) for ways to avoid that while developing.
-
-### Video lessons on Mac
-
-Choose **Videos** in the top bar or on a course in **Courses**. Create an overview of the main ideas or a personalized review. Reviews prioritize up to four concepts using your mistakes, recall and practice history. In **Skill map** or beside a source during study, choose **Watch explanation** for a single concept. You can close the sheet and keep studying while Meno makes a video.
-
-Creating a lesson and asking questions use the ChatGPT plan connected in Settings. Meno prefers GPT-6.3 Astra when your account offers it, then your study model or another supported model in the same account’s catalog. This leaves your study settings alone and never falls back to API billing. Requests count toward your [ChatGPT usage](https://chatgpt.com/settings/usage). Cancelling stops local work and discards the result of a request already sent.
-
-Meno sends selected course passages, relevant concept descriptions and study cues such as a misconception. It leaves your original answers out of the video request. **Ask** pauses playback and sends your question with the current scene’s source. Use **Source** to check what the lesson says. Generated explanations can make mistakes. **Self-check** lets you try a new question and compare your answer privately. Watching and self-checks never affect grades or scheduling.
-
-Your Mac animates the diagrams and narrates them with an installed system voice. Videos, transcripts, passages and self-checks are saved under `~/Library/Application Support/Meno/Videos` on this Mac, outside iCloud history. Replay works offline. **Save a copy** exports a narrated 720p MP4. The interactive controls stay in Meno. Use the video’s **…** menu to make a fresh version as your progress changes or delete the saved one. After changing the material, study plan or goal, you can remove older videos from the course’s Videos sheet. Deleting a course removes its local videos.
-
-The offline demo includes scripted videos for all six Raft concepts. To render and check a sample from the built app, run the command below with a new output path. Adding `--with-chatgpt` explicitly uses the selected ChatGPT plan for the built-in example. Both modes use a temporary course.
-
-```sh
-apps/macos/build/Meno.app/Contents/MacOS/Meno --video-sample "$HOME/Downloads/Meno-Raft.mp4"
-```
-
-### Study goals and iPad
-
-Choose **Courses → … → Study goal**. Existing courses keep Deeper understanding. Exam readiness uses four-option questions and requires four consecutive independent correct choices for each concept. It does not predict an exam score.
-
-The [iPad project and iCloud setup](apps/ipad/README.md) share the Mac engine. Provisioned builds offer manual sync in Settings. Study history stays local until you choose to sync.
-
-## Study your own material
-
-To use the terminal for your own courses, install the command from the checkout. Make sure Cargo's bin directory (`~/.cargo/bin` by default) is on your `PATH`.
+### CLI for your own material
 
 ```sh
 cargo install --locked --path crates/cli
 ```
 
-Set up a model in your shell. With Anthropic, set `ANTHROPIC_API_KEY`. For OpenAI, set `MENO_PROVIDER=openai`, `OPENAI_API_KEY`, and `MENO_MODEL` to a model that supports strict JSON Schema output. For another OpenAI-compatible server, also set `OPENAI_BASE_URL` to its API base URL and provide a key if the server requires one.
+Set `ANTHROPIC_API_KEY` (or `MENO_PROVIDER=openai`, `OPENAI_API_KEY`, and `MENO_MODEL`; optionally `OPENAI_BASE_URL`), then start a course from a topic, URL, PDF, or file:
 
 ```sh
 meno start "how rainbows form"
 ```
 
-You can give `meno start` a public article URL, a link to a PDF, or a local text, Markdown, or PDF file. Wrap paths and topics with spaces in quotes. For a topic alone, the model writes the source.
+Common commands: `meno study`, `meno status`, `meno courses`, `meno known`, `meno add ID "more on financing"`, `meno areas`, `meno aside ID "Area"`, `meno back ID "Area"`, `meno archive ID`, `meno restore ID`, `meno delete ID --yes`. Type `:skip` during placement or `:q` to stop.
 
-A source can be up to 400,000 characters, which is roughly 130 pages. Long sources are read in parts, so a study guide or a textbook chapter takes longer to build than an article. Split anything larger into one course per chapter. A scanned PDF has no text to read, so convert it to text first.
+### iPad & manual iCloud sync
 
-Your first session starts with a short check of what you know. Type `:skip` during that check to start from the material. Use `:q` to stop and `meno study` to pick up again. `meno status` shows your skill map, and `meno courses` lists saved courses and their IDs. To study a particular course, run `meno study --course ID`.
+The [iPad app and CloudKit sync guide](apps/ipad/README.md) share the same Rust engine and SQLite history. Provisioned Mac and iPad builds offer manual, append-only iCloud sync with deterministic branch recovery. Study history stays local until you choose to sync.
 
-`meno add ID "more on financing"` adds to a course; it takes a URL, a file, or a few words on what else to cover. `meno areas` lists the parts of a course, `meno aside ID "Elections"` sets one aside (a concept's name works too), and `meno back ID "Elections"` returns it. To tidy up, rename a course with `meno rename ID "New name"`, hide it with `meno archive ID`, and bring it back with `meno restore ID`. `meno courses --archived` lists what you have put away. `meno delete ID --yes` removes a course and its study history for good.
+## Video lessons on Mac
 
-## Track your progress
+Choose **Videos** in the top bar or on a course to generate an overview or a personalized review (prioritizing up to four concepts from your mistakes and recall history), or choose **Watch explanation** on any single concept.
 
-The skill map shows what’s due, what you’ve mastered, and which concepts depend on one another. Select a concept in the macOS app to see its next review, read the source, or practice it.
+- **Animated locally:** GPT-6.3 Astra on your connected ChatGPT plan writes the script, diagram plan, and private self-check; your Mac renders the animated diagrams in Meno’s typography and narrates them with an installed Apple system voice (configurable under **Settings → Video narration**, with offline voice swaps via **Change narration…**).
+- **Interactive & offline:** Pause to **Ask** about the current scene’s source, open **Source**, or try **Self-check** without affecting grades or scheduling. Videos save locally under `~/Library/Application Support/Meno/Videos` and export as 720p MP4s.
+- **Model requirement:** Video lessons require **GPT-6.3 Astra** on the ChatGPT plan selected in Settings and never fall back to API billing. Test the built app with a temporary Raft course via:
 
-![Meno’s skill map showing six concepts and their prerequisites in the Raft course](docs/screenshots/skill-map.png)
+```sh
+apps/macos/build/Meno.app/Contents/MacOS/Meno --video-sample "$HOME/Downloads/Meno-Raft-Astra.mp4" --with-chatgpt
+```
 
 ## Data and model requests
 
-Courses, study history, and progress live in a local SQLite database. On the CLI, the default is `~/.local/share/meno/meno.db` when `XDG_DATA_HOME` is unset. Set `MENO_DB` or pass `--db PATH` to use a different file. The macOS app shows its database location in **Settings** and stores API keys and ChatGPT credentials in the macOS Keychain.
-
-When you study your own material, Meno sends course text and your answers to the model endpoint you configure. The offline demo uses an included sample and an offline grader and discards progress when you exit.
+- **Local storage:** Courses, transcripts, and progress live in a local SQLite database (`~/.local/share/meno/meno.db` on the CLI, override with `MENO_DB` or `--db PATH`; shown in **Settings** on macOS). API keys and ChatGPT credentials are stored in the macOS Keychain.
+- **Model requests:** Studying your own material sends course passages, your answers, and (when creating a new course) up to 150 mastered concept statements to your configured provider. The offline demo uses the included sample and offline grader with no network calls.
 
 ## Development
 
-The SwiftUI app and the CLI share the Rust engine. It uses FSRS to schedule reviews and a prerequisite graph to track what each concept depends on.
+The SwiftUI apps and CLI share the Rust engine (`crates/core`, `crates/engine`, `crates/ffi`, `crates/cli`).
 
 - [Contributing](CONTRIBUTING.md)
 - [Engine design](DESIGN.md)
+- [iPad & iCloud setup](apps/ipad/README.md)
 - [Security reporting](SECURITY.md)
 - [MIT license](LICENSE)
