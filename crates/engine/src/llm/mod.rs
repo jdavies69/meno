@@ -3,10 +3,22 @@
 
 pub mod anthropic;
 pub mod openai;
+pub mod responses;
 pub mod schema;
 
 use serde_json::Value;
 use std::fmt;
+use std::time::Duration;
+
+pub const MODEL_TIMEOUT: Duration = Duration::from_secs(600);
+
+pub(crate) fn http_agent(timeout: Duration) -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_global(Some(timeout))
+        .http_status_as_error(false)
+        .build()
+        .into()
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Role {
@@ -14,15 +26,37 @@ pub enum Role {
     Extractor,
     Prober,
     Grader,
+    /// Decides whether a topic fits one course, and lays out a syllabus if not.
+    Scoper,
+    /// Puts a passage the learner has already seen another way.
+    Explainer,
+    /// Sorts the components of a course into areas.
+    Sorter,
+    /// Says which components of a new course the learner already holds in another.
+    Matcher,
+    /// Plans a narrated lesson. The host draws and speaks the scenes.
+    Video,
+    /// Answers a question using a paused scene's verified source.
+    VideoAsk,
 }
 
 impl Role {
+    pub(crate) fn is_video(self) -> bool {
+        matches!(self, Self::Video | Self::VideoAsk)
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Role::Primer => "primer",
             Role::Extractor => "extractor",
             Role::Prober => "prober",
             Role::Grader => "grader",
+            Role::Scoper => "scoper",
+            Role::Explainer => "explainer",
+            Role::Sorter => "sorter",
+            Role::Matcher => "matcher",
+            Role::Video => "video",
+            Role::VideoAsk => "video_ask",
         }
     }
 }
@@ -42,6 +76,12 @@ pub enum LlmError {
     Refused(String),
     Truncated,
     BadJson(String),
+}
+
+impl LlmError {
+    pub fn video_config() -> Self {
+        Self::Config("Video lessons and questions require GPT-6.3 Astra through ChatGPT. Check your account in Settings.".into())
+    }
 }
 
 impl fmt::Display for LlmError {

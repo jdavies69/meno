@@ -15,6 +15,91 @@ pub struct PrimerOut {
     pub text: String,
 }
 
+// ---------------------------------------------------------------- Scoper
+
+/// One part of a subject too large for a single course.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ScopeModule {
+    pub title: String,
+    /// What the learner can do after it, in one sentence.
+    pub covers: String,
+    /// A self-contained topic a course can be written from.
+    pub topic: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ScopeOut {
+    /// One short course could only skim what was named.
+    pub broad: bool,
+    /// Empty unless `broad`.
+    pub modules: Vec<ScopeModule>,
+}
+
+// ------------------------------------------------------------- Explainer
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ExplainOut {
+    pub explanation: String,
+    /// Verbatim quotes from the passage that the explanation rests on.
+    pub grounding: Vec<String>,
+}
+
+/// An answer to a question the learner asked about a passage.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct AnswerOut {
+    /// Whether the passage answers the question.
+    pub in_passage: bool,
+    pub answer: String,
+    /// Verbatim quotes from the passage that the answer rests on.
+    pub grounding: Vec<String>,
+}
+
+// ---------------------------------------------------------------- Video
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VideoOut {
+    pub title: String,
+    pub scenes: Vec<VideoScene>,
+    pub question: String,
+    pub answer: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VideoScene {
+    pub title: String,
+    pub narration: String,
+    pub visual: Visual,
+    pub items: Vec<VisualItem>,
+    /// The numeric id of a passage in the request. Meno supplies the actual quotation.
+    pub source: u32,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Visual {
+    Flow,
+    Compare,
+    Bars,
+    Steps,
+    Split,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VisualItem {
+    pub label: String,
+    pub detail: String,
+    pub value: f64,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VideoAnswer {
+    pub answer: String,
+}
+
 // ------------------------------------------------------------- Extractor
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -65,6 +150,9 @@ pub struct ExKc {
     pub slug: String,
     pub statement: String,
     pub kind: KcKind,
+    /// The part of the subject it belongs to, in one to four words.
+    #[serde(default)]
+    pub area: String,
     pub anchors: Vec<Quote>,
     pub rubric: Vec<ExRubric>,
     pub misconceptions: Vec<ExMisconception>,
@@ -85,11 +173,73 @@ pub struct ExtractOut {
     pub edges: Vec<ExEdge>,
 }
 
+// ---------------------------------------------------------------- Sorter
+
+/// One part of a course's subject, and the components that belong to it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct AreaGroup {
+    /// One to four plain words.
+    pub name: String,
+    /// The numbers of the components in it.
+    pub components: Vec<u32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct AreasOut {
+    pub areas: Vec<AreaGroup>,
+}
+
+// --------------------------------------------------------------- Matcher
+
+/// A component of a new course and something the learner already holds that
+/// says the same thing.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Match {
+    /// The number of the new component.
+    pub component: u32,
+    /// The number of the statement already held.
+    pub known: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct MatchOut {
+    pub matches: Vec<Match>,
+}
+
 // ---------------------------------------------------------------- Prober
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ProbeOut {
     pub question: String,
+}
+
+/// A wrong answer offered beside the right one.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Distractor {
+    pub text: String,
+    /// Id of the listed misconception that leads to this answer, or null.
+    pub misconception: Option<String>,
+}
+
+/// A question with answers to choose from, for a learner who asked for them.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ChoiceProbeOut {
+    pub question: String,
+    /// The right answer.
+    pub correct: String,
+    /// Three wrong ones.
+    pub distractors: Vec<Distractor>,
+}
+
+/// A question that asks for a procedure to be carried out, with the case
+/// worked through. The learner sees the working only after answering.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ApplyProbeOut {
+    pub question: String,
+    /// The case worked through, in order, one step to an entry.
+    pub steps: Vec<String>,
+    /// What the steps arrive at, and nothing else.
+    pub result: String,
 }
 
 // ---------------------------------------------------------------- Grader
@@ -110,18 +260,29 @@ pub struct RubricHit {
     pub learner_quote: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct QuestionCheck {
+    /// A requirement of this particular question.
+    pub criterion: String,
+    /// A quote showing the criterion, or an empty string if it was missed.
+    pub learner_quote: String,
+}
+
 /// Evidence first, judgement after: the quotes are what Rust verifies.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct GradeOut {
+    /// Older recordings and the offline demo use the lesson rubric alone.
+    #[serde(default)]
+    pub question_checks: Vec<QuestionCheck>,
     pub rubric_hits: Vec<RubricHit>,
-    /// The learner's words that contradict the source, verbatim, or empty.
+    /// The learner's words that assert a material factual error, verbatim, or empty.
     pub contradiction: String,
     /// Id of the listed misconception the answer shows, or null.
     pub misconception_hit: Option<String>,
     pub correctness: GradeCorrectness,
     /// 0 none, 1 restates, 2 gives a reason, 3 gives the mechanism.
     pub reasoning_depth: u8,
-    /// Fraction of rubric points satisfied, 0 to 1.
+    /// Fraction of the question's requirements satisfied, 0 to 1.
     pub answer_completeness: f32,
     pub needs_narrower_probe: bool,
 }
@@ -195,11 +356,38 @@ fn walk(node: &mut Value, is_schema: bool) {
 pub fn primer() -> Value {
     strictify(schema_for!(PrimerOut).to_value())
 }
+pub fn scope() -> Value {
+    strictify(schema_for!(ScopeOut).to_value())
+}
+pub fn explain() -> Value {
+    strictify(schema_for!(ExplainOut).to_value())
+}
+pub fn answer() -> Value {
+    strictify(schema_for!(AnswerOut).to_value())
+}
+pub fn video() -> Value {
+    strictify(schema_for!(VideoOut).to_value())
+}
+pub fn video_ask() -> Value {
+    strictify(schema_for!(VideoAnswer).to_value())
+}
 pub fn extract() -> Value {
     strictify(schema_for!(ExtractOut).to_value())
 }
+pub fn areas() -> Value {
+    strictify(schema_for!(AreasOut).to_value())
+}
+pub fn matches() -> Value {
+    strictify(schema_for!(MatchOut).to_value())
+}
 pub fn probe() -> Value {
     strictify(schema_for!(ProbeOut).to_value())
+}
+pub fn probe_with_choices() -> Value {
+    strictify(schema_for!(ChoiceProbeOut).to_value())
+}
+pub fn probe_with_solution() -> Value {
+    strictify(schema_for!(ApplyProbeOut).to_value())
 }
 pub fn grade() -> Value {
     strictify(schema_for!(GradeOut).to_value())
@@ -235,7 +423,7 @@ mod tests {
 
     #[test]
     fn every_role_schema_is_strict() {
-        for (name, s) in [("primer", primer()), ("extract", extract()), ("probe", probe()), ("grade", grade())] {
+        for (name, s) in [("primer", primer()), ("scope", scope()), ("explain", explain()), ("video", video()), ("video_ask", video_ask()), ("extract", extract()), ("areas", areas()), ("probe", probe()), ("choices", probe_with_choices()), ("grade", grade())] {
             assert_eq!(s["type"], "object", "{name}");
             assert_strict(&s, name);
         }

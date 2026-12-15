@@ -10,6 +10,7 @@ use crate::guards;
 use crate::ingest;
 use crate::llm::schema::{ExEdge, ExKc, ExMisconception, ExRubric, ExtractOut, KcKind, Quote};
 use crate::llm::{Llm, LlmError, Request, Role};
+use crate::roles;
 use crate::store::{Course, CourseContent, Store};
 use meno_core::Ts;
 use meno_core::state::Mode;
@@ -57,6 +58,13 @@ struct SampleKc {
     open: [&'static str; 3],
     narrow: [&'static str; 2],
     retest: [&'static str; 2],
+    /// Answers to choose from, the same whichever question is asked: the
+    /// right one, then three wrong ones. Where the component lists a
+    /// misconception, the first wrong one is what it leads to.
+    options: [&'static str; 4],
+    /// For a procedure, a case to carry it out on: the question, the steps
+    /// of the working, and what they arrive at.
+    apply: Option<(&'static str, &'static [&'static str], &'static str)>,
 }
 
 const SAMPLE_KCS: [SampleKc; 6] = [
@@ -87,6 +95,13 @@ const SAMPLE_KCS: [SampleKc; 6] = [
             "A nine-server cluster loses contact between a group of five and a group of four. Which group can still choose a leader, and why can the other not?",
             "Why does Raft ask for more than half of the whole cluster instead of more than half of the servers a candidate can currently reach?",
         ],
+        options: [
+            "Only one candidate can win a term: two majorities always overlap in a server, and a server votes once per term.",
+            "Each side of a split cluster can elect its own leader in the same term.",
+            "Two candidates can both win a term, and the one with the lower server id then gives way.",
+            "A candidate needs votes only from most of the servers it can still reach.",
+        ],
+        apply: None,
     },
     SampleKc {
         slug: "term-numbers",
@@ -111,6 +126,13 @@ const SAMPLE_KCS: [SampleKc; 6] = [
             "Two servers disagree about who leads: one believes in a leader from term 3, the other follows a leader from term 5. How does the first server find out it is behind?",
             "What would break if a leader ignored messages stamped with a term higher than its own?",
         ],
+        options: [
+            "Every message carries a term: the server holding the smaller one adopts the larger, and a leader or candidate there steps down.",
+            "The server holding the larger term lowers it to match, so the old leader carries on.",
+            "Terms are compared only during elections, so a stale leader is noticed at the next vote.",
+            "Servers compare wall-clock timestamps, and the most recent message wins.",
+        ],
+        apply: None,
     },
     SampleKc {
         slug: "split-vote-prevention",
@@ -139,6 +161,22 @@ const SAMPLE_KCS: [SampleKc; 6] = [
             "Suppose the timeout range were shrunk to a single millisecond wide. What would happen to how often elections fail to pick a winner?",
             "Why does a newly elected leader send heartbeats straight away instead of waiting for client requests?",
         ],
+        options: [
+            "Each server draws a random election timeout from a range, so one usually times out first, wins, and its heartbeats hold the others back.",
+            "A tied election is settled by server id: the lowest id takes the term.",
+            "Every server waits the same fixed time, and the previous leader breaks any tie.",
+            "Tied candidates share the term, and the cluster picks between them at the next commit.",
+        ],
+        apply: Some((
+            "Five servers have election timeouts of 150, 180, 210, 240 and 300 ms, and the leader crashes at the same instant for all of them. Carry the election through: which server ends up leading, and what do the other four do?",
+            &[
+                "The 150 ms timer runs out first, so that server becomes a candidate while the other four are still waiting.",
+                "It asks the others for their votes, and none of them has voted yet in the new term, so they grant them.",
+                "With a majority it becomes leader and sends heartbeats straight away.",
+                "The heartbeats reset the other four timers before they run out, so none of them starts an election.",
+            ],
+            "The server with the 150 ms timeout wins, and the other four never start an election of their own.",
+        )),
     },
     SampleKc {
         slug: "log-matching",
@@ -167,6 +205,13 @@ const SAMPLE_KCS: [SampleKc; 6] = [
             "Why would sending a checksum of only the previous command be a weaker check than what Raft actually sends along with new entries?",
             "Two logs agree at index 12, where both entries were created in term 4. What can you conclude about indexes 1 through 11?",
         ],
+        options: [
+            "Entries match only if index and term both agree, and a follower rejects an append whose preceding entry differs.",
+            "If the commands at one index are the same, the two logs are identical up to there.",
+            "Entries match when their index agrees; the term is recorded only for elections.",
+            "A follower accepts every append, and the leader repairs any mismatch later.",
+        ],
+        apply: None,
     },
     SampleKc {
         slug: "leader-completeness",
@@ -195,6 +240,13 @@ const SAMPLE_KCS: [SampleKc; 6] = [
             "A candidate's log ends at index 20 in term 2, and a voter's log ends at index 3 in term 5. Whose log is treated as more current, and what follows for the vote?",
             "What could happen to an entry that was already committed if voters handed out votes without comparing logs?",
         ],
+        options: [
+            "A voter refuses any candidate whose log is behind its own: later last term first, then the longer log.",
+            "A candidate with a higher term always gets the vote, whatever its log holds.",
+            "A voter backs whichever candidate asks first, and the new leader copies what it lacks.",
+            "The longer log always wins the vote, whichever terms its entries come from.",
+        ],
+        apply: None,
     },
     SampleKc {
         slug: "commit-current-term",
@@ -219,6 +271,21 @@ const SAMPLE_KCS: [SampleKc; 6] = [
             "A leader takes over in term 6 and no client sends anything new. Why might older entries stay uncommitted for a while, and what would unblock them?",
             "What is the danger if a leader commits an entry from term 2 while it is leading term 4, purely on the number of copies?",
         ],
+        options: [
+            "A leader commits by replica count only its own term's entries; older ones commit along with them.",
+            "Any entry stored on a majority is committed at once, whichever term it came from.",
+            "A new leader discards entries from older terms and asks clients to send them again.",
+            "Older entries commit only after every server, not just a majority, holds a copy.",
+        ],
+        apply: Some((
+            "A leader in term 4 has entries from terms 2, 2 and 3 at indexes 1 to 3, each stored on three of five servers and none committed. It appends an entry of its own at index 4, which reaches three servers. Which of the four entries are now committed, and in what order did that become true?",
+            &[
+                "Indexes 1 to 3 are from earlier terms, so their three copies do not let the leader commit them by counting.",
+                "Index 4 is from the leader's own term and is on a majority, so the leader commits it by counting replicas.",
+                "Committing index 4 commits every entry before it, which takes indexes 1 to 3 with it.",
+            ],
+            "All four entries are committed together, and only once the term 4 entry is on a majority.",
+        )),
     },
 ];
 
@@ -231,6 +298,14 @@ const SAMPLE_EDGES: [(&str, &str, f32); 7] = [
     ("leader-completeness", "commit-current-term", 0.6),
     ("log-matching", "commit-current-term", 0.35),
 ];
+
+/// The part of Raft each sample component belongs to.
+fn sample_area(slug: &str) -> &'static str {
+    match slug {
+        "quorum-intersection" | "term-numbers" | "split-vote-prevention" => "Elections",
+        _ => "The log",
+    }
+}
 
 /// The built-in course: six components of Raft and how they depend on each
 /// other. It is put through the extraction checks like any model's proposal.
@@ -246,6 +321,7 @@ pub fn sample_course() -> CourseContent {
                 slug: k.slug.into(),
                 statement: k.statement.into(),
                 kind: k.kind,
+                area: sample_area(k.slug).into(),
                 anchors: vec![Quote { chunk: chunk_of(k.anchor), quote: k.anchor.into() }],
                 rubric: k.rubric.iter().map(|&(point, quote)| ExRubric { point: point.into(), chunk: chunk_of(quote), quote: quote.into() }).collect(),
                 misconceptions: k.misconception.iter().map(|&(id, belief, tell)| ExMisconception { id: id.into(), belief: belief.into(), tell: tell.into() }).collect(),
@@ -455,13 +531,27 @@ fn grade(prompt: &str) -> Value {
     })
 }
 
-/// A question from the sample's list that has not been asked yet. An empty
+/// A question from the sample's list that has not been asked yet, with the
+/// component's answers to choose from if they were asked for. An empty
 /// question for any other component: the checks reject it and the session
 /// falls back to its fixed template, which is the honest thing to show.
 fn probe(prompt: &str) -> Value {
     let statement = prompt.lines().find(|l| l.starts_with("Component (")).and_then(|l| l.split_once("): ")).map_or("", |p| p.1);
-    let Some(kc) = SAMPLE_KCS.iter().find(|k| k.statement == statement) else { return json!({ "question": "" }) };
+    let Some(kc) = SAMPLE_KCS.iter().find(|k| k.statement == statement) else { return json!({ "question": "", "correct": "", "distractors": [] }) };
     let asked: Vec<&str> = section(prompt, "\nAlready asked:\n", "\n\n").lines().filter_map(|l| l.trim().split_once(". ")).map(|p| p.1).collect();
+    // Each sample concept has an ordered bank, with extra cases for recovery.
+    // Never recycle a stem when the bank is exhausted.
+    if prompt.contains("Exam stage ") && !prompt.contains("Exam stage 0:") {
+        let bank = include_str!("exam.txt").lines().skip_while(|l| *l != kc.slug).skip(1)
+            .take_while(|l| l.contains('|'));
+        for row in bank {
+            let fields: Vec<_> = row.split('|').collect();
+            if asked.contains(&fields[0]) { continue; }
+            let distractors: Vec<_> = fields[2..].iter().map(|text| json!({"text": text, "misconception": null})).collect();
+            return json!({"question": fields[0], "correct": fields[1], "distractors": distractors});
+        }
+        return json!({"question": "", "correct": "", "distractors": []});
+    }
     let order: [&[&str]; 3] = if prompt.contains("has just been shown the source text") {
         [&kc.retest, &kc.open, &kc.narrow]
     } else if prompt.contains("A narrower question is requested") {
@@ -470,7 +560,55 @@ fn probe(prompt: &str) -> Value {
         [&kc.open, &kc.retest, &kc.narrow]
     };
     let question = order.iter().flat_map(|list| list.iter()).find(|q| !asked.contains(q)).copied().unwrap_or("");
-    json!({ "question": question })
+    // A procedure has one case to carry out. Once that has been asked, an
+    // ordinary question goes back with nothing worked: the checks keep the
+    // question and it is marked like any other.
+    if prompt.starts_with("Question type: apply\n") && !prompt.contains(roles::CHOICES_REQUESTED) {
+        return match kc.apply.filter(|a| !asked.contains(&a.0) && !prompt.contains("A narrower question is requested")) {
+            Some((case, steps, result)) => json!({ "question": case, "steps": steps, "result": result }),
+            None => json!({ "question": question, "steps": [], "result": "" }),
+        };
+    }
+    if !prompt.contains(roles::CHOICES_REQUESTED) {
+        return json!({ "question": question });
+    }
+    let distractors: Vec<Value> = kc.options[1..]
+        .iter()
+        .enumerate()
+        .map(|(i, text)| json!({ "text": text, "misconception": kc.misconception.filter(|_| i == 0).map(|m| m.0) }))
+        .collect();
+    json!({ "question": question, "correct": kc.options[0], "distractors": distractors })
+}
+
+/// The key points in a row, resting on the passage's own first sentence. Not
+/// an analogy, but it is honest about being the same thing said plainly.
+fn explain(prompt: &str) -> Value {
+    let quoted = |l: &str| l.trim().strip_prefix('"').and_then(|l| l.strip_suffix('"')).map(str::to_string);
+    let passage: Vec<String> = section(prompt, "\nPassage:\n", "\n\nKey points:\n").lines().filter_map(quoted).collect();
+    let points: Vec<&str> = section(prompt, "\nKey points:\n", "\n\n").lines().filter_map(|l| l.trim().strip_prefix("- ")).collect();
+    let worked = prompt.contains("Style: worked_example");
+    let lead = if worked { "Take it one step at a time." } else { "Here is the same idea in plainer words." };
+    let close = "Each of those steps is in the passage above, which is still the text to go by: this is only another way in to it.";
+    json!({ "explanation": format!("{lead} {} {close}", points.join(" ")), "grounding": passage.into_iter().take(1).collect::<Vec<_>>() })
+}
+
+/// The key points again, if the question shares a word with the passage or
+/// with them; otherwise the passage does not answer it. No more than that
+/// can be said without reading the question.
+fn answer(prompt: &str) -> Value {
+    let quoted = |l: &str| l.trim().strip_prefix('"').and_then(|l| l.strip_suffix('"')).map(str::to_string);
+    let passage: Vec<String> = section(prompt, "\nPassage:\n", "\n\nKey points:\n").lines().filter_map(quoted).collect();
+    let points: Vec<&str> = section(prompt, "\nKey points:\n", "\n\n").lines().filter_map(|l| l.trim().strip_prefix("- ")).collect();
+    let question = section(prompt, "\n<question>\n", "\n</question>");
+    let about = keywords(&format!("{} {}", passage.join(" "), points.join(" ")));
+    if overlap(question, &about).0 == 0 {
+        return json!({ "in_passage": false, "answer": "", "grounding": [] });
+    }
+    json!({
+        "in_passage": true,
+        "answer": format!("The passage puts it this way. {} That is as far as the offline sample can take a question: it repeats what the source says.", points.join(" ")),
+        "grounding": passage.into_iter().take(1).collect::<Vec<_>>(),
+    })
 }
 
 /// One component per sentence, in a chain. Good enough to walk through
@@ -517,6 +655,14 @@ impl Llm for OfflineTutor {
             Role::Prober => Ok(probe(req.user)),
             Role::Grader => Ok(grade(req.user)),
             Role::Extractor => Ok(extract(req.user)),
+            Role::Explainer if req.user.contains("\nLearner's question:\n") => Ok(answer(req.user)),
+            Role::Explainer => Ok(explain(req.user)),
+            Role::Video | Role::VideoAsk => Err(LlmError::video_config()),
+            // Whatever is named, one course is what the sample can offer.
+            Role::Scoper => Ok(json!({ "broad": false, "modules": [] })),
+            // It cannot judge whether two statements say the same thing.
+            Role::Matcher => Ok(json!({ "matches": [] })),
+            Role::Sorter => Err(LlmError::Config("the offline sample cannot sort a course into areas. Choose a model in Settings.".into())),
             Role::Primer => Err(LlmError::Config(
                 "the offline sample cannot write a source from a topic. Add a text file or a URL instead, or choose a model in Settings.".into(),
             )),
@@ -531,9 +677,20 @@ impl Llm for OfflineTutor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::roles;
     use meno_core::evidence::{RatingCfg, Verdict};
     use meno_core::{KcGraph, ProbeKind};
+
+    #[test]
+    fn each_procedure_has_a_case_that_passes_the_checks_and_nothing_else_does() {
+        let c = sample_course();
+        for (i, k) in SAMPLE_KCS.iter().enumerate() {
+            assert_eq!(k.apply.is_some(), k.kind == KcKind::Procedure, "{}", k.slug);
+            let Some((question, steps, result)) = k.apply else { continue };
+            assert_eq!(guards::check_probe(question, &c.kcs[i], &c.chunks, &[]), Vec::<String>::new(), "{}", k.slug);
+            let out = crate::llm::schema::ApplyProbeOut { question: question.into(), steps: steps.iter().map(|s| s.to_string()).collect(), result: result.into() };
+            assert_eq!(guards::verify_worked(&out, false).err(), None, "{}", k.slug);
+        }
+    }
 
     #[test]
     fn the_sample_is_grounded_and_its_graph_runs_prerequisites_first() {
@@ -564,6 +721,48 @@ mod tests {
     }
 
     #[test]
+    fn the_answers_offered_pass_the_checks_under_every_question_they_can_come_with() {
+        use crate::llm::schema::{ChoiceProbeOut, Distractor};
+        let c = sample_course();
+        for (kc, sample) in c.kcs.iter().zip(&SAMPLE_KCS) {
+            for question in sample.open.iter().chain(&sample.narrow).chain(&sample.retest) {
+                let offered = ChoiceProbeOut {
+                    question: question.to_string(),
+                    correct: sample.options[0].into(),
+                    distractors: sample.options[1..].iter().enumerate().map(|(i, t)| Distractor { text: t.to_string(), misconception: sample.misconception.filter(|_| i == 0).map(|m| m.0.to_string()) }).collect(),
+                };
+                let choices = guards::verify_choices(&offered, kc, &c.chunks).unwrap_or_else(|faults| panic!("{}: {question}\n{faults:?}", kc.slug));
+                assert_eq!(choices.options[choices.correct], sample.options[0]);
+                // The wrong answer a listed misconception leads to is marked as showing it.
+                assert_eq!(choices.misconceptions.iter().flatten().count(), usize::from(sample.misconception.is_some()), "{}", kc.slug);
+            }
+        }
+    }
+
+    #[test]
+    fn exam_bank_is_fresh_and_never_falls_back_to_writing() {
+        let c = sample_course();
+        for kc in &c.kcs {
+            let mut prior = vec![];
+            let mut keys = vec![];
+            for i in 0..8 {
+                let ctx = roles::ProbeCtx {
+                    kc, chunks: &c.chunks, kind: ProbeKind::Predict, prerequisites: vec![],
+                    active_misconceptions: vec![], narrower: i == 1, missing: vec![], retest: false,
+                    level: 0, stability_days: None, retrievability: None, lapses: 0, prior: &prior, choices: true,
+                };
+                let result = roles::probe_for_goal(&OfflineTutor::new(), &ctx, Some((i+1).min(4)), &keys);
+                if i == 7 { assert!(result.is_err()); break; }
+                let q = result.unwrap_or_else(|e| panic!("{} row {i}: {e}", kc.slug));
+                let options = q.choices.unwrap();
+                assert_eq!(options.options.len(), 4);
+                keys.push(options.options[options.correct].clone());
+                prior.push(q.question);
+            }
+        }
+    }
+
+    #[test]
     fn questions_are_not_repeated_and_run_out_into_the_template() {
         let c = sample_course();
         let tutor = OfflineTutor::new();
@@ -584,9 +783,12 @@ mod tests {
                 retrievability: None,
                 lapses: 0,
                 prior: &prior,
+                // Asking for answers to choose from changes nothing about the question.
+                choices: round % 2 == 0,
             };
             let asked = roles::probe(&tutor, &ctx).unwrap();
             assert_eq!(asked.fallback, round >= 7, "round {round}: {}", asked.question);
+            assert_eq!(asked.choices.is_some(), ctx.choices && !asked.fallback, "round {round}: {:?}", asked.rejected);
             if !asked.fallback {
                 assert!(!prior.contains(&asked.question));
             }
@@ -604,7 +806,7 @@ mod tests {
         let c = sample_course();
         let tutor = OfflineTutor::new();
         let verdict = |kc: usize, answer: &str| {
-            let (graded, _) = roles::grade(&tutor, SAMPLE_KCS[kc].open[0], answer, &c.kcs[kc], &c.chunks, 0.7).unwrap();
+            let (graded, _) = roles::grade(&tutor, SAMPLE_KCS[kc].open[0], answer, &c.kcs[kc], &c.chunks, 0.7, None).unwrap();
             assert!(!graded.overclaimed, "the offline grader only quotes the learner: {:?}", graded.notes);
             (graded.evidence.verdict(&RatingCfg::default()), graded.hits, graded.evidence.misconception)
         };

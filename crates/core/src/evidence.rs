@@ -21,9 +21,13 @@ pub enum ProbeKind {
     EdgeCase,
     DevilsAdvocate,
     Connect,
+    /// Carry the procedure out on a concrete case. Asked of procedures only.
+    Apply,
 }
 
 impl ProbeKind {
+    /// The rotation every component takes. `Apply` is not in it: the
+    /// scheduler adds it for a procedure.
     pub const ALL: [ProbeKind; 6] = [
         ProbeKind::Predict,
         ProbeKind::ExplainWhy,
@@ -66,6 +70,14 @@ pub struct Attempt {
     pub answer_chars: u32,
     /// Self-reported, 1 to 5. Can lower a rating, never raise one.
     pub confidence: Option<u8>,
+    /// How many options the answer was picked from, or 0 if it was written.
+    /// A pick can be right by luck, and placement weighs it accordingly.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub options: u8,
+}
+
+fn is_zero(n: &u8) -> bool {
+    *n == 0
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -148,7 +160,7 @@ pub(crate) mod tests {
     }
 
     pub fn attempt(e: Evidence) -> Attempt {
-        Attempt { evidence: e, latency_ms: 40_000, answer_chars: 80, confidence: None }
+        Attempt { evidence: e, latency_ms: 40_000, answer_chars: 80, confidence: None, options: 0 }
     }
 
     fn cfg() -> RatingCfg {
@@ -190,6 +202,16 @@ pub(crate) mod tests {
         // Passing a retest after being shown the answer is still a lapse.
         assert_eq!(rate(&[wrong, pass.clone()], true, &cfg()).rating, Rating::Again);
         assert!(!rate(&[vague, pass], true, &cfg()).first_pass);
+    }
+
+    #[test]
+    fn a_written_answer_is_stored_as_it_always_was_and_a_pick_says_how_many_it_was_from() {
+        let written = attempt(ev(Correctness::Correct, 1.0));
+        let json = serde_json::to_string(&written).unwrap();
+        assert!(!json.contains("options"), "{json}");
+        assert_eq!(serde_json::from_str::<Attempt>(&json).unwrap(), written);
+        let picked = Attempt { options: 4, ..written };
+        assert_eq!(serde_json::from_str::<Attempt>(&serde_json::to_string(&picked).unwrap()).unwrap(), picked);
     }
 
     #[test]

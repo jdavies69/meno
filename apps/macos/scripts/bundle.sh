@@ -4,6 +4,12 @@
 #
 #   scripts/bundle.sh            builds build/Meno.app
 #   scripts/bundle.sh --engine   rebuilds the Rust engine first
+#
+# macOS ties a keychain item to the exact build that saved it unless the app
+# is signed by an Apple developer team, so an ad-hoc build asks once for the
+# saved API key after every rebuild. To sign with a team identity instead:
+#
+#   MENO_SIGN_IDENTITY="Apple Development: Your Name (TEAMID)" scripts/bundle.sh
 set -eu
 
 here=$(cd "$(dirname "$0")/.." && pwd)
@@ -15,7 +21,13 @@ if [ "${1:-}" = "--engine" ] || [ ! -d Frameworks/MenoEngineFFI.xcframework ]; t
   scripts/build-engine.sh
 fi
 
-swift build -c release
+if [ "${MENO_CLOUDKIT:-0}" = 1 ]; then
+  : "${MENO_SIGN_IDENTITY:?CloudKit needs a signing identity}"
+  : "${MENO_PROFILE:?CloudKit needs a matching macOS provisioning profile}"
+  swift build -j 2 -c release -Xswiftc -DMENO_CLOUDKIT
+else
+  swift build -j 2 -c release
+fi
 version=$(sed -n 's/^version *= *"\(.*\)"/\1/p' "$root/Cargo.toml" | head -1)
 
 rm -rf "$app"
@@ -43,6 +55,11 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
-codesign --force --sign - "$app"
+if [ "${MENO_CLOUDKIT:-0}" = 1 ]; then
+  cp "$MENO_PROFILE" "$app/Contents/embedded.provisionprofile"
+  codesign --force --sign "$MENO_SIGN_IDENTITY" --entitlements "$root/apps/ipad/Meno.entitlements" "$app"
+else
+  codesign --force --sign "${MENO_SIGN_IDENTITY:--}" "$app"
+fi
 echo "Built $app"
 echo "Open it with: open \"$app\"        (add --args --demo for the offline sample)"

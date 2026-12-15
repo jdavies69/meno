@@ -8,7 +8,19 @@ struct StudyView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
+            if model.active?.exam == true {
+                Text("Exam readiness · Get four new questions right in a row per concept. Retries and low-confidence picks don’t count.")
+                    .font(.subheadline)
+                if let correction = model.correction {
+                    Text("Review: " + correction)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityLabel("Correction. " + correction)
+                }
+            }
             switch model.phase {
+            case .synced:
+                Button("Resume synced course") { Task { await model.next() } }
+                    .buttonStyle(PrimaryButtonStyle())
             case .loading:
                 Waiting(text: "Finding what is due…")
             case .empty:
@@ -39,14 +51,19 @@ struct StudyView: View {
             ProbeHeader(probe: probe, placement: nil)
             History(turns: probe.turns)
             QuestionText(probe.question)
-            Composer(model: model, placement: false)
+            Composer(model: model, placement: false, options: probe.options)
         case .placement(let probe, let number, let limit):
             ProbeHeader(probe: probe, placement: (number, limit))
             QuestionText(probe.question)
-            Composer(model: model, placement: true)
+            Composer(model: model, placement: true, options: probe.options)
             Text("Placement finds what you already know so Meno can skip it. No marks are shown and nothing here counts against you.")
                 .font(.ui(12.5))
                 .foregroundStyle(Palette.muted)
+            if let carried = model.active?.carried, carried > 0 {
+                Text("It is starting from \(carried) \(carried == 1 ? "concept" : "concepts") you already understand from your other courses, and still checks.")
+                    .font(.ui(12.5))
+                    .foregroundStyle(Palette.muted)
+            }
         case .tell(let tell):
             SessionRail(progress: tell.progress, active: true)
             TellHeader(tell: tell)
@@ -104,7 +121,7 @@ private struct KcStat: View {
             Text(kc.title).font(.ui(12.5, weight: .medium)).lineLimit(1)
             Pips(level: kc.level, mastered: kc.level >= 4)
             if let recall = kc.recall {
-                Text(Format.percent(recall)).font(.mono(11)).foregroundStyle(Palette.muted).fixedSize().help("Predicted recall right now")
+                Text(Format.percent(recall)).font(.mono(11)).foregroundStyle(Palette.muted).fixedSize().help("Your chance of recalling this right now")
             }
         }
         .foregroundStyle(Palette.muted)
@@ -141,10 +158,10 @@ private struct ProbeHeader: View {
         if probe.retest {
             Tag(text: "Retest · new angle", tone: .info)
         } else if probe.depth > 0 {
-            Tag(text: "Follow-up · depth \(probe.depth)/\(probe.maxDepth)", tone: .warning)
+            Tag(text: "Follow-up \(probe.depth) of \(probe.maxDepth)", tone: .warning)
         }
         if probe.template {
-            Tag(text: "Template question").help("Every question the model drafted was rejected by the checks, so a fixed template was used.")
+            Tag(text: "Template question").help("None of the questions drafted for this passed Meno’s checks, so a standard one is used.")
         }
     }
 }
@@ -209,17 +226,26 @@ private struct History: View {
 private struct Composer: View {
     @Bindable var model: AppModel
     let placement: Bool
+    /// Answers to choose from. Empty when the answer is to be written.
+    let options: [String]
     @FocusState private var focused: Bool
 
-    private var empty: Bool { model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var choosing: Bool { !options.isEmpty }
+    private var checkModifiers: EventModifiers {
+        choosing || model.settings.returnChecksAnswer ? [] : .shift
+    }
+    private var empty: Bool {
+        choosing ? model.picked == nil : model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            editor
+            if choosing { choices } else { editor }
             if let problem = model.submitProblem {
                 ProblemRow(model: model, problem: problem, note: "Your answer is still here. Try again when you are ready.")
                     .padding(.horizontal, 12)
-                    .padding(.bottom, 10)
+                    .padding(.vertical, choosing ? 10 : 0)
+                    .padding(.bottom, choosing ? 0 : 10)
             }
             Rectangle().fill(Palette.hairline).frame(height: 1)
             footer
@@ -227,9 +253,47 @@ private struct Composer: View {
         .background(Palette.card, in: RoundedRectangle(cornerRadius: Metrics.radius, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: Metrics.radius, style: .continuous)
-                .strokeBorder(focused ? Palette.primary.opacity(0.55) : Palette.border, lineWidth: 1)
+                .strokeBorder(focused && !choosing ? Palette.primary.opacity(0.55) : Palette.border, lineWidth: 1)
         )
         .onAppear { focused = true }
+    }
+
+    /// The answers on offer, one to a row. A click or its number picks one;
+    /// nothing is sent until Check.
+    private var choices: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(options.enumerated()), id: \.offset) { index, option in
+                let on = model.picked == UInt32(index)
+                if index > 0 { Hairline() }
+                Button {
+                    model.picked = on ? nil : UInt32(index)
+                } label: {
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Text("\(index + 1)")
+                            .font(.mono(11, weight: .medium))
+                            .foregroundStyle(on ? Color.white : Palette.muted)
+                            .frame(width: 22, height: 22)
+                            .background(on ? Palette.primary : Palette.secondary, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        Text(option)
+                            .font(.ui(14))
+                            .lineSpacing(3)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 11)
+                    .background(on ? Palette.primary.tint : .clear)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: [])
+                .accessibilityLabel("Answer \(index + 1): \(option)")
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+        .disabled(model.working)
+        .clipShape(UnevenRoundedRectangle(topLeadingRadius: Metrics.radius, topTrailingRadius: Metrics.radius, style: .continuous))
     }
 
     /// A text editor that grows with what is typed: an invisible copy of the
@@ -248,10 +312,17 @@ private struct Composer: View {
                 .scrollContentBackground(.hidden)
                 .scrollDisabled(true)
                 .focused($focused)
+                .onKeyPress(keys: [.return], phases: [.down, .repeat]) { press in
+                    guard press.modifiers.intersection([.shift, .control, .option, .command]) == checkModifiers else {
+                        return .ignored
+                    }
+                    if press.phase == .down { checkAnswer() }
+                    return .handled
+                }
                 .disabled(model.working)
                 .accessibilityLabel("Your answer")
             if model.draft.isEmpty {
-                Text("Explain in your own words — Meno checks your reasoning against the source rubric.")
+                Text("Write your answer…")
                     .font(.ui(14))
                     .foregroundStyle(Palette.faint)
                     .padding(.horizontal, 5)
@@ -275,26 +346,29 @@ private struct Composer: View {
             Button("I don’t know") { Task { await model.giveUp() } }
                 .buttonStyle(SubtleButtonStyle())
                 .help(placement ? "Counts as not known yet" : "Show the source, then retest from another angle")
-            Button {
-                Task { await model.submit() }
-            } label: {
+            Button(action: checkAnswer) {
                 HStack(spacing: 7) {
                     if model.working {
                         ProgressView().controlSize(.small).tint(.white)
                         Text("Checking…")
                     } else {
                         Text("Check")
-                        Text("⌘↵").font(.mono(11)).opacity(0.75)
+                        Text(checkModifiers.isEmpty ? "↵" : "⇧↵").font(.mono(11)).opacity(0.75)
                     }
                 }
             }
             .buttonStyle(PrimaryButtonStyle())
-            .keyboardShortcut(.return, modifiers: .command)
+            .keyboardShortcut(.return, modifiers: checkModifiers)
             .disabled(empty)
         }
         .disabled(model.working)
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
+    }
+
+    private func checkAnswer() {
+        guard !empty, !model.working else { return }
+        Task { if choosing { await model.choose() } else { await model.submit() } }
     }
 }
 
@@ -362,24 +436,48 @@ struct SourceQuote: View {
         return out
     }
 
-    /// "chunk 2 of 14", or a range when the passages span several.
+    /// Where in the source this is: "Part 2 of 14", or a range.
     static func citation(_ passages: [SourcePassage]) -> String? {
-        guard let first = passages.first else { return nil }
-        let chunks = Set(passages.map(\.chunk)).sorted()
-        let which = chunks.count == 1 ? "\(first.chunk + 1)" : "\(chunks.first! + 1)–\(chunks.last! + 1)"
-        return "chunk \(which) of \(first.chunks)"
+        guard let first = passages.first, first.chunks > 1 else { return nil }
+        let parts = Set(passages.map(\.chunk)).sorted()
+        let which = parts.count == 1 ? "\(first.chunk + 1)" : "\(parts.first! + 1)–\(parts.last! + 1)"
+        return "Part \(which) of \(first.chunks)"
     }
 }
 
-struct EyebrowRow: View {
+struct LabelRow: View {
     let title: String
     var trailing: String?
 
     var body: some View {
         HStack {
-            Eyebrow(text: title)
+            SectionLabel(text: title)
             Spacer()
-            if let trailing { Text(trailing).font(.mono(10.5)).foregroundStyle(Palette.faint) }
+            if let trailing { Text(trailing).font(.ui(11.5)).foregroundStyle(Palette.faint) }
+        }
+    }
+}
+
+/// The case a question asked to be worked, step by step, once it has been answered.
+private struct WorkedSolution: View {
+    let worked: WorkedView
+
+    var body: some View {
+        LabelRow(title: "Worked solution").padding(.top, 3)
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(Array(worked.steps.enumerated()), id: \.offset) { index, step in
+                HStack(alignment: .firstTextBaseline, spacing: 9) {
+                    Text("\(index + 1)").font(.ui(13.5)).monospacedDigit().foregroundStyle(Palette.muted).frame(width: 17, alignment: .trailing)
+                    Text(step).font(.ui(13.5)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("Step \(index + 1). \(step)")
+            }
+            (Text("Result: ").fontWeight(.semibold) + Text(worked.result))
+                .font(.ui(13.5))
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+                .padding(.leading, 26)
         }
     }
 }
@@ -476,21 +574,24 @@ private struct TellCard: View {
     var body: some View {
         Card {
             VStack(alignment: .leading, spacing: 13) {
-                EyebrowRow(title: "Verbatim source passage", trailing: SourceQuote.citation(tell.source))
+                LabelRow(title: "Source", trailing: SourceQuote.citation(tell.source))
                 SourceQuote(passages: tell.source)
+                AnotherWay(model: model, concept: tell.kc)
 
-                EyebrowRow(title: "A complete answer covers").padding(.top, 3)
+                LabelRow(title: "Key points").padding(.top, 3)
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(Array(tell.rubric.enumerated()), id: \.offset) { _, point in
                         RubricRow(mark: .neutral, text: point)
                     }
                 }
 
+                if let worked = model.worked { WorkedSolution(worked: worked) }
+
                 if let triggered = tell.triggered {
-                    Callout(tone: Palette.warning, lead: "Misconception detected:", text: triggered.belief)
+                    Callout(tone: Palette.warning, lead: "Misconception:", text: triggered.belief)
                 }
                 ForEach(tell.watchFor.filter { $0 != tell.triggered }, id: \.id) { trap in
-                    Callout(tone: Palette.warning, lead: "Watch for this trap:", text: trap.belief)
+                    Callout(tone: Palette.warning, lead: "Common trap:", text: trap.belief)
                 }
 
                 HStack {
@@ -530,7 +631,7 @@ private struct RatingPill: View {
             .padding(.horizontal, 9)
             .padding(.vertical, 3)
             .background(colour.tint, in: Capsule())
-            .help("The rating the engine gave this episode. It sets the next review.")
+            .help("This sets when you’ll review the topic again.")
     }
 }
 
@@ -557,6 +658,11 @@ private struct Evaluation: View {
             VStack(alignment: .leading, spacing: 13) {
                 header
                 if let answer = episode.answer {
+                    if let verdict = episode.verdict {
+                        Text(verdict.label)
+                            .font(.ui(13, weight: .semibold))
+                            .foregroundStyle(verdict == .pass ? Palette.success : Palette.warning)
+                    }
                     Text(answer)
                         .font(.ui(13.5))
                         .italic()
@@ -566,32 +672,39 @@ private struct Evaluation: View {
                         .textSelection(.enabled)
                 }
 
-                EyebrowRow(title: "Rubric verification", trailing: "\(episode.rubric.filter(\.hit).count)/\(episode.rubric.count) shown")
+                LabelRow(title: "Lesson points covered", trailing: "\(episode.rubric.filter(\.hit).count) of \(episode.rubric.count)")
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(Array(episode.rubric.enumerated()), id: \.offset) { _, check in
                         RubricRow(mark: check.hit ? .hit : .miss, text: check.point ?? "A point you have not shown yet. It stays hidden until you reach it or see the source.")
                     }
                 }
 
+                if let worked = model.worked { WorkedSolution(worked: worked) }
+
                 if let misconception = episode.misconception {
                     Callout(
                         tone: Palette.warning,
-                        lead: "Misconception logged:",
+                        lead: "Misconception:",
                         text: misconception.belief + (episode.prerequisiteChecks.isEmpty ? "" : " Meno will check \(episode.prerequisiteChecks.formatted(.list(type: .and))) next.")
                     )
                 } else if !episode.prerequisiteChecks.isEmpty {
                     Callout(tone: Palette.warning, lead: "Prerequisite check next:", text: episode.prerequisiteChecks.formatted(.list(type: .and)) + ".")
                 }
 
-                if !episode.credited.isEmpty { fire }
+                if !episode.credited.isEmpty { credit }
+
+                if episode.canDispute || model.secondMarking != nil {
+                    SecondMarkingRow(model: model, open: episode.canDispute && model.secondMarking == nil)
+                }
 
                 if !episode.source.isEmpty {
-                    EyebrowRow(title: "Source passage (unlocked)", trailing: SourceQuote.citation(episode.source)).padding(.top, 3)
+                    LabelRow(title: "Source", trailing: SourceQuote.citation(episode.source)).padding(.top, 3)
                     SourceQuote(passages: episode.source)
+                    if episode.canExplain { AnotherWay(model: model, concept: episode.kc) }
                 }
 
                 HStack(spacing: 8) {
-                    Button("Inspect in skill map") {
+                    Button("Show in skill map") {
                         model.selected = episode.kc.id
                         model.tab = .map
                     }
@@ -607,7 +720,7 @@ private struct Evaluation: View {
                     }
                     .buttonStyle(PrimaryButtonStyle())
                     .keyboardShortcut(.return, modifiers: .command)
-                    .disabled(model.working)
+                    .disabled(model.working || model.disputing)
                 }
                 .padding(.top, 2)
             }
@@ -634,26 +747,175 @@ private struct Evaluation: View {
         return delta < 60_000 ? "Next review in a moment" : "Next review in \(Format.span(ms: delta))"
     }
 
-    private var fire: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 9) {
-            Text("FIRe")
-                .font(.mono(10.5, weight: .semibold))
-                .foregroundStyle(Palette.info)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(Palette.info.tint, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-            Text(episode.credited.map { String(format: "+%.2f %@", $0.fraction, $0.title) }.joined(separator: " · "))
-                .font(.ui(13))
-                .foregroundStyle(Palette.info)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
+    /// Passing this drew on its prerequisites, which the engine counts as
+    /// part of a review of each.
+    private var credit: some View {
+        Text("This also counted as some practice for \(episode.credited.map(\.title).formatted(.list(type: .and))).")
+            .font(.ui(13))
+            .foregroundStyle(Palette.info)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Palette.info.tint, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .help("Answering this used what they teach, so their next reviews move back a little.")
+    }
+}
+
+/// A way to have an answer marked a second time when the first marking looks
+/// wrong. The second marking decides; nothing is changed by asking.
+private struct SecondMarkingRow: View {
+    let model: AppModel
+    /// A second marking can still be asked for.
+    let open: Bool
+    @State private var asking = false
+    @State private var reason = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            if model.disputing {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Marking your answer again…").font(.ui(12.5)).foregroundStyle(Palette.muted)
+                }
+            } else if model.secondMarking == .changed {
+                Callout(tone: Palette.success, lead: "Marked again:", text: "your answer does cover it. The grade and the next review above have been updated.")
+            } else if model.secondMarking == .unchanged {
+                Text("Marked again, with the same result. The grade stands.")
+                    .font(.ui(12.5))
+                    .foregroundStyle(Palette.muted)
+            } else if open {
+                if asking {
+                    HStack(spacing: 8) {
+                        TextField("What did the marking miss? (optional)", text: $reason)
+                            .textFieldStyle(.plain)
+                            .font(.ui(13))
+                            .padding(.horizontal, 10)
+                            .frame(height: 30)
+                            .background(Palette.secondary, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .onSubmit(send)
+                        Button("Mark again", action: send).buttonStyle(SecondaryButtonStyle())
+                        Button("Cancel") { asking = false }.buttonStyle(SubtleButtonStyle())
+                    }
+                } else {
+                    HStack(spacing: 4) {
+                        Text("Think this was marked wrong?").font(.ui(12.5)).foregroundStyle(Palette.muted)
+                        Button("Ask for a second marking") { asking = true }
+                            .buttonStyle(SubtleButtonStyle())
+                            .help("Your answer is marked again from scratch against the same source. If it passes, the grade is corrected.")
+                    }
+                }
+                if let problem = model.disputeProblem {
+                    ProblemRow(model: model, problem: problem, note: "Your grade has not changed.")
+                }
+            }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .background(Palette.info.tint, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .help("Passing this refreshed its prerequisites by these fractions of a review. The engine currently trusts such implicit credit at κ = \(Format.percent(episode.fireTrust)).")
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Implicit refresh of prerequisites")
+    }
+
+    private func send() {
+        asking = false
+        Task { await model.dispute(reason: reason) }
+    }
+}
+
+/// The source put another way, for when the passage itself does not land.
+/// The passage stays above it and stays what the questions rest on.
+private struct AnotherWay: View {
+    let model: AppModel
+    let concept: KcBrief
+    private var kc: UInt32 { concept.id }
+    @State private var question = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            FlowRow(spacing: 4) {
+                Text("Not clear?").font(.ui(12.5)).foregroundStyle(Palette.muted)
+                ask("Explain with an analogy", .analogy)
+                ask("Show a worked example", .workedExample)
+                #if os(macOS)
+                if let course = model.active {
+                    VideoExplanationButton(model: model, course: course, concept: concept)
+                }
+                #endif
+                if model.explaining != nil { ProgressView().controlSize(.small).padding(.leading, 4) }
+            }
+            if let shown = model.explanation, shown.kc == kc {
+                VStack(alignment: .leading, spacing: 8) {
+                    LabelRow(title: shown.style == .analogy ? "An analogy" : "A worked example", trailing: "AI-written, from the source above")
+                    Text(shown.view.text)
+                        .font(.ui(13.5))
+                        .lineSpacing(3.5)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                    ForEach(Array(shown.view.grounding.enumerated()), id: \.offset) { _, quote in
+                        (Text("Rests on: ").foregroundColor(Palette.muted) + Text("“\(quote)”").italic())
+                            .font(.system(size: 12.5, design: .serif))
+                            .foregroundStyle(Palette.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Palette.secondary, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+            if let problem = model.explainProblem {
+                ProblemRow(model: model, problem: problem)
+            }
+            HStack(spacing: 8) {
+                TextField("Ask a question about this…", text: $question)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.ui(13))
+                    .onSubmit(send)
+                    .accessibilityLabel("Ask a question about this source")
+                if model.asking { ProgressView().controlSize(.small) }
+                Button("Ask", action: send)
+                    .buttonStyle(SubtleButtonStyle())
+                    .disabled(model.asking || question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || question.count > 500)
+            }
+            if let asked = model.asked, asked.kc == kc {
+                VStack(alignment: .leading, spacing: 8) {
+                    switch asked.result {
+                    case .answered(let answer):
+                        LabelRow(title: asked.question, trailing: "AI-written, from the source above")
+                        Text(answer.text)
+                            .font(.ui(13.5))
+                            .lineSpacing(3.5)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                        ForEach(Array(answer.grounding.enumerated()), id: \.offset) { _, quote in
+                            (Text("Rests on: ").foregroundColor(Palette.muted) + Text("“\(quote)”").italic())
+                                .font(.system(size: 12.5, design: .serif))
+                                .foregroundStyle(Palette.muted)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    case .notInSource:
+                        LabelRow(title: asked.question)
+                        Text("The source above does not answer that, so Meno has not made up an answer. To learn more about it, use Add to this course.")
+                            .font(.ui(13.5))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Palette.secondary, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+            if let problem = model.askProblem {
+                ProblemRow(model: model, problem: problem)
+            }
+        }
+    }
+
+    private func send() {
+        let text = question
+        Task {
+            if await model.ask(kc, question: text) { question = "" }
+        }
+    }
+
+    private func ask(_ title: String, _ style: ExplainStyle) -> some View {
+        Button(title) { Task { await model.explain(kc, style: style) } }
+            .buttonStyle(SubtleButtonStyle())
+            .disabled(model.explaining != nil)
     }
 }
 
@@ -668,7 +930,7 @@ private struct PlacementDone: View {
             Text(
                 result.known == 0
                     ? "Placement done. Everything here is new to you, so Meno starts from the beginning."
-                    : "Placement done. Meno found \(result.known) of \(result.components) components you already know, and will check those rather than teach them."
+                    : "Placement done. Meno found \(result.known) of \(result.components) concepts you already know, and will check those rather than teach them."
             )
             .font(.ui(13))
             .foregroundStyle(Palette.info)
@@ -682,21 +944,6 @@ private struct PlacementDone: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
         .background(Palette.info.tint, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-    }
-}
-
-private struct Metric: View {
-    let label: String
-    let value: String
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(label).font(.ui(11.5)).foregroundStyle(Palette.muted)
-            Text(value).font(.ui(18, weight: .semibold)).monospacedDigit()
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Palette.secondary, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
     }
 }
 
@@ -716,11 +963,16 @@ private struct SummaryCard: View {
                     Text(title).font(.ui(18, weight: .semibold)).tracking(-0.2)
                     Text(subtitle).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
                 }
-                HStack(spacing: 10) {
-                    Metric(label: "Episodes closed", value: "\(summary.episodes)")
-                    Metric(label: "Unassisted recall", value: summary.episodes == 0 ? "—" : "\(summary.recalled) of \(summary.episodes)")
-                    Metric(label: "Mastered (Lvl \(summary.masteryLevel)+)", value: "\(summary.mastered) / \(summary.components)")
-                }
+                Hairline()
+                StatColumns(
+                    stats: [
+                        Stat(label: "Concepts covered", value: "\(summary.episodes)"),
+                        Stat(label: "Recalled without help", value: summary.episodes == 0 ? "—" : "\(summary.recalled) of \(summary.episodes)"),
+                        Stat(label: "Mastered", value: "\(summary.mastered) of \(summary.components)", help: "Concepts at level \(summary.masteryLevel) or above"),
+                    ],
+                    valueSize: 18
+                )
+                Hairline()
                 HStack(spacing: 8) {
                     if paused {
                         Button("Resume") { Task { await model.next() } }.buttonStyle(PrimaryButtonStyle())
@@ -769,12 +1021,18 @@ private struct EmptyCourse: View {
         Card(padding: 20) {
             VStack(alignment: .leading, spacing: 10) {
                 Text("Nothing to study yet").font(.ui(18, weight: .semibold))
-                Text("Give Meno an article, a file of notes or a topic. It breaks the material into components, links what depends on what, and then asks you about each one until you can explain it unprompted.")
+                Text("Give Meno an article, a file of notes or a topic. It breaks the material into concepts, links what depends on what, and then asks you about each one until you can explain it unprompted.")
                     .foregroundStyle(Palette.muted)
                     .fixedSize(horizontal: false, vertical: true)
-                Button("Add a course") { model.tab = .courses }
-                    .buttonStyle(PrimaryButtonStyle())
-                    .padding(.top, 4)
+                HStack(spacing: 8) {
+                    if !model.demo, model.modelStatus?.ready == false {
+                        Button("Connect AI") { model.showSettings = true }.buttonStyle(PrimaryButtonStyle())
+                        Button("Add a course") { model.tab = .courses }.buttonStyle(SecondaryButtonStyle())
+                    } else {
+                        Button("Add a course") { model.tab = .courses }.buttonStyle(PrimaryButtonStyle())
+                    }
+                }
+                .padding(.top, 4)
             }
         }
     }

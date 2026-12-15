@@ -89,6 +89,7 @@ pub fn run(input: &mut dyn BufRead, out: &mut dyn Write) -> Res<()> {
                 start: 0,
                 end: SOURCE.len(),
             }],
+            area: String::new(),
         }],
         edges: vec![],
     };

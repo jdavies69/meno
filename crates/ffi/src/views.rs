@@ -17,6 +17,8 @@ pub enum Provenance {
     Source,
     /// No source was given, so a model wrote one.
     ModelGenerated,
+    /// Part a source the learner supplied and part written by a model.
+    Mixed,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -42,6 +44,8 @@ pub enum ProbeKind {
     EdgeCase,
     DevilsAdvocate,
     Connect,
+    /// Carry the procedure out on a concrete case.
+    Apply,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -104,6 +108,7 @@ impl From<meno_core::ProbeKind> for ProbeKind {
             meno_core::ProbeKind::EdgeCase => Self::EdgeCase,
             meno_core::ProbeKind::DevilsAdvocate => Self::DevilsAdvocate,
             meno_core::ProbeKind::Connect => Self::Connect,
+            meno_core::ProbeKind::Apply => Self::Apply,
         }
     }
 }
@@ -133,13 +138,18 @@ impl From<meno_core::Rating> for Rating {
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct CourseSummary {
+    pub exam: bool,
     pub id: i64,
     pub title: String,
     /// The URL, file path or topic the course was built from.
     pub origin: String,
     pub provenance: Provenance,
     pub chunks: u32,
+    /// Components in the plan: the ones being studied. Those set aside are
+    /// counted in `set_aside` and in nothing else here.
     pub components: u32,
+    /// Components the learner has set aside.
+    pub set_aside: u32,
     /// Components at the mastery level or above.
     pub mastered: u32,
     pub mastery_level: u8,
@@ -151,6 +161,8 @@ pub struct CourseSummary {
     pub unstarted: u32,
     /// Placement has not finished.
     pub placement: bool,
+    /// Components placement was told the learner already holds in another course.
+    pub carried: u32,
     /// At least one episode has closed.
     pub started: bool,
     pub next_due_ms: Option<i64>,
@@ -165,6 +177,8 @@ pub struct KcBrief {
     pub title: String,
     pub statement: String,
     pub kind: KcKind,
+    /// The part of the subject it belongs to. Empty if it has not been given one.
+    pub area: String,
     /// 0 unaware … 5 can teach.
     pub level: u8,
     pub level_label: String,
@@ -201,7 +215,7 @@ pub struct Turn {
     pub question: String,
     pub answer: String,
     pub verdict: Verdict,
-    /// Rubric points the answer showed, out of `points`.
+    /// Points earned on this question, out of `points`.
     pub hits: u32,
     pub points: u32,
 }
@@ -226,6 +240,9 @@ pub struct ProbeView {
     /// The source has been shown; this checks it was taken in.
     pub retest: bool,
     pub question: String,
+    /// Answers to choose from, in the order to show them. Empty when the
+    /// question is to be answered in writing.
+    pub options: Vec<String>,
     /// A fixed template, used because every model draft was rejected.
     pub template: bool,
     pub turns: Vec<Turn>,
@@ -286,6 +303,7 @@ pub enum StudyStep {
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct AttemptView {
+    pub correction: Option<String>,
     pub verdict: Verdict,
     pub hits: u32,
     pub points: u32,
@@ -322,6 +340,7 @@ pub struct ClosedEpisode {
     pub question: String,
     /// The last answer given, if there was one.
     pub answer: Option<String>,
+    pub verdict: Option<Verdict>,
     pub rubric: Vec<RubricCheck>,
     pub misconception: Option<MisconceptionView>,
     /// Prerequisites the engine will check next because of this result.
@@ -334,6 +353,47 @@ pub struct ClosedEpisode {
     pub source: Vec<SourcePassage>,
     pub turns: Vec<Turn>,
     pub progress: SessionProgress,
+    /// A written answer in this episode was marked short of a pass, and can
+    /// be marked a second time.
+    pub can_dispute: bool,
+    /// The source has been seen or recalled, so it can be put another way.
+    pub can_explain: bool,
+}
+
+/// What asking for a second marking came to.
+#[derive(Clone, Debug, PartialEq, uniffi::Enum)]
+pub enum DisputeResult {
+    /// The second marking passed the answer. The episode as it now stands:
+    /// the grade, the level and the next review all follow from the pass.
+    Changed { episode: ClosedEpisode },
+    /// The second marking did not pass it either. Nothing was changed.
+    Unchanged,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum ExplainStyle {
+    /// A comparison with something familiar, and where it stops holding.
+    Analogy,
+    /// One concrete case, step by step.
+    WorkedExample,
+}
+
+/// A component's source put another way by the model.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct ExplanationView {
+    pub text: String,
+    /// The words of the source it rests on, each found there word for word.
+    pub grounding: Vec<String>,
+}
+
+/// One part of a subject too large for a single course.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct TopicModule {
+    pub title: String,
+    /// What the learner can do after it, in one sentence.
+    pub covers: String,
+    /// The topic to build this part's course from.
+    pub topic: String,
 }
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
@@ -353,10 +413,50 @@ pub enum SubmitOutcome {
     NextFailed { message: String },
 }
 
+/// One concept the learner has shown they understand, in any course.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct UnderstoodView {
+    pub course: i64,
+    pub course_title: String,
+    /// The course has been archived. What was learned in it still counts.
+    pub archived: bool,
+    pub kc: u32,
+    /// The slug in reading form.
+    pub title: String,
+    pub statement: String,
+    pub area: String,
+    pub level: u8,
+    pub level_label: String,
+    /// Predicted recall now.
+    pub recall: Option<f64>,
+}
+
+/// What a question the learner asked about a concept's source came to.
+#[derive(Clone, Debug, PartialEq, uniffi::Enum)]
+pub enum AskResult {
+    /// An answer written by the model from the source, with the words of the
+    /// source it rests on.
+    Answered { answer: ExplanationView },
+    /// The source does not answer the question. Nothing was made up.
+    NotInSource,
+}
+
+/// The case a question set, worked through.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct WorkedView {
+    pub steps: Vec<String>,
+    /// What the steps arrive at.
+    pub result: String,
+}
+
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct SubmitResult {
     /// `None` in placement, which gives no feedback.
     pub attempt: Option<AttemptView>,
+    /// The case the question set, worked through, when it asked for a
+    /// procedure to be carried out and nothing more will be asked before the
+    /// answer is shown.
+    pub worked: Option<WorkedView>,
     /// Set by the answer that settles placement.
     pub placement: Option<PlacementResult>,
     pub outcome: SubmitOutcome,
@@ -374,6 +474,8 @@ pub struct Gates {
 pub struct KcNode {
     pub kc: KcBrief,
     pub status: NodeStatus,
+    /// Out of the plan: not asked about and not counted.
+    pub aside: bool,
     /// Placement's posterior that the component is known.
     pub belief: Option<f32>,
     pub stability_days: Option<f32>,
@@ -400,9 +502,26 @@ pub struct KcEdge {
     pub weight: f32,
 }
 
+/// One part of a course's subject, and where the learner stands in it.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct AreaSummary {
+    /// Empty for the components that have not been given an area.
+    pub name: String,
+    /// Its components that are in the plan.
+    pub components: u32,
+    /// Its components that are set aside.
+    pub set_aside: u32,
+    /// Of those in the plan, how many are at the mastery level or above.
+    pub mastered: u32,
+    /// Of those in the plan, how many have not been started.
+    pub unstarted: u32,
+}
+
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct SkillMap {
     pub course: CourseSummary,
+    /// The parts of the subject, in the order the course first comes to them.
+    pub areas: Vec<AreaSummary>,
     /// In prerequisite-first order.
     pub nodes: Vec<KcNode>,
     pub edges: Vec<KcEdge>,
@@ -480,6 +599,23 @@ pub struct Scene<'a> {
     pub now: Ts,
 }
 
+impl From<meno_engine::record::Understood> for UnderstoodView {
+    fn from(u: meno_engine::record::Understood) -> Self {
+        Self {
+            course: u.course,
+            course_title: u.course_title,
+            archived: u.archived,
+            kc: u.kc as u32,
+            title: reading_form(&u.slug),
+            statement: u.statement,
+            area: u.area,
+            level: u.level,
+            level_label: LEVEL_LABELS[usize::from(u.level.min(5))].to_string(),
+            recall: u.recall,
+        }
+    }
+}
+
 fn reading_form(slug: &str) -> String {
     let s = slug.replace('-', " ");
     let mut chars = s.chars();
@@ -497,67 +633,29 @@ fn kind(name: &str) -> KcKind {
     }
 }
 
-/// Widen a byte range of `text` to whole sentences. A sentence ends after
-/// `.`, `!` or `?` followed by white space, or at a blank line.
-fn sentence_bounds(text: &str, start: usize, end: usize) -> (usize, usize) {
-    // Where the sentence ending at this character stops, if one does.
-    let stop = |i: usize, c: char| -> Option<usize> {
-        let after = i + c.len_utf8();
-        let rest = &text[after..];
-        if matches!(c, '.' | '!' | '?') && rest.chars().next().is_none_or(char::is_whitespace) {
-            Some(after)
-        } else if c == '\n' && rest.starts_with('\n') {
-            Some(i)
-        } else {
-            None
-        }
-    };
-    let from = text[..start].char_indices().rev().find(|&(i, c)| stop(i, c).is_some()).map_or(0, |(i, c)| i + c.len_utf8());
-    let from = start - text[from..start].trim_start().len();
-    // The range may itself end with the full stop, so look from its last character.
-    let last = text[..end].char_indices().next_back().map_or(end, |(i, _)| i).max(start);
-    let to = text[last..].char_indices().find_map(|(i, c)| stop(last + i, c)).unwrap_or(text.len());
-    (from, to.max(end))
-}
-
 /// The sentences of the source a component cites, with the words each rubric
 /// point rests on marked.
 pub fn passages(kc: &KcContent, course: &Course) -> Vec<SourcePassage> {
     let chunks = &course.content.chunks;
     let mut out = Vec::new();
-    for (c, chunk) in chunks.iter().enumerate() {
-        let text = chunk.text.as_str();
-        let evidence: Vec<(usize, usize)> = kc.rubric.iter().filter(|r| r.chunk == c).filter_map(|r| guards::locate(text, &r.quote)).collect();
-        let cited = kc.anchors.iter().filter(|a| a.chunk == c && a.end <= text.len() && text.is_char_boundary(a.start) && text.is_char_boundary(a.end)).map(|a| (a.start, a.end));
-        let mut spans: Vec<(usize, usize)> = cited.chain(evidence.iter().copied()).map(|(s, e)| sentence_bounds(text, s, e)).collect();
-        spans.sort_unstable();
-        let mut merged: Vec<(usize, usize)> = Vec::new();
-        for (s, e) in spans {
-            match merged.last_mut() {
-                Some(last) if s <= last.1 || text[last.1..s].trim().is_empty() => last.1 = last.1.max(e),
-                _ => merged.push((s, e)),
+    for guards::Passage { chunk: c, start: s, end: e, marks } in guards::passages(kc, chunks) {
+        let text = &chunks[c].text;
+        let mut segments = Vec::new();
+        let mut at = s;
+        for (ms, me) in marks {
+            if ms < at {
+                continue;
             }
+            if ms > at {
+                segments.push(SourceSegment { text: text[at..ms].to_string(), evidence: false });
+            }
+            segments.push(SourceSegment { text: text[ms..me].to_string(), evidence: true });
+            at = me;
         }
-        for (s, e) in merged {
-            let mut marks: Vec<(usize, usize)> = evidence.iter().filter(|m| m.0 >= s && m.1 <= e).copied().collect();
-            marks.sort_unstable();
-            let mut segments = Vec::new();
-            let mut at = s;
-            for (ms, me) in marks {
-                if ms < at {
-                    continue;
-                }
-                if ms > at {
-                    segments.push(SourceSegment { text: text[at..ms].to_string(), evidence: false });
-                }
-                segments.push(SourceSegment { text: text[ms..me].to_string(), evidence: true });
-                at = me;
-            }
-            if at < e {
-                segments.push(SourceSegment { text: text[at..e].to_string(), evidence: false });
-            }
-            out.push(SourcePassage { chunk: c as u32, chunks: chunks.len() as u32, segments });
+        if at < e {
+            segments.push(SourceSegment { text: text[at..e].to_string(), evidence: false });
         }
+        out.push(SourcePassage { chunk: c as u32, chunks: chunks.len() as u32, segments });
     }
     out
 }
@@ -572,11 +670,19 @@ impl Scene<'_> {
             title: reading_form(&content.slug),
             statement: content.statement.clone(),
             kind: kind(&content.kind),
+            area: content.area.clone(),
             level: st.level,
             level_label: LEVEL_LABELS[usize::from(st.level.min(5))].to_string(),
             recall: self.state.retrievability(kc, self.now),
             inferred: st.inferred,
         }
+    }
+
+    /// The learner has been shown this component's source, or has recalled
+    /// it in a review, so seeing it again gives nothing away.
+    pub fn source_seen(&self, kc: Kc) -> bool {
+        let st = &self.state.kcs[kc];
+        st.told_at.is_some() || (st.mem.is_some() && !st.inferred)
     }
 
     pub fn title(&self, kc: Kc) -> String {
@@ -596,11 +702,20 @@ impl Scene<'_> {
         self.state.retrievability(kc, self.now).is_some_and(|r| r <= f64::from(self.engine.cfg.target_r))
     }
 
+    /// The components in the plan.
+    fn planned(&self) -> impl Iterator<Item = Kc> + '_ {
+        (0..self.state.kcs.len()).filter(|&k| !self.state.kcs[k].aside)
+    }
+
+    /// How many components are in the plan.
+    pub fn components(&self) -> u32 {
+        self.planned().count() as u32
+    }
+
     /// Reviews due now, and unstarted components that could be introduced now.
     pub fn queue(&self) -> (u32, u32) {
-        let n = self.state.kcs.len();
-        let due = (0..n).filter(|&k| self.due(k)).count();
-        let fresh = (0..n).filter(|&k| self.state.kcs[k].mem.is_none() && self.engine.ready(self.state, k)).count();
+        let due = self.planned().filter(|&k| self.due(k)).count();
+        let fresh = self.planned().filter(|&k| self.state.kcs[k].mem.is_none() && self.engine.ready(self.state, k)).count();
         (due as u32, fresh as u32)
     }
 
@@ -610,29 +725,58 @@ impl Scene<'_> {
     }
 
     fn mastered(&self) -> u32 {
-        self.state.kcs.iter().filter(|s| s.level >= self.engine.cfg.mastery_level).count() as u32
+        self.planned().filter(|&k| self.state.kcs[k].level >= self.engine.cfg.mastery_level).count() as u32
     }
 
     fn next_due(&self) -> Option<Ts> {
-        (0..self.state.kcs.len()).filter_map(|k| self.state.due_at(k, self.engine.cfg.target_r)).filter(|&t| t > self.now).min()
+        self.planned().filter_map(|k| self.state.due_at(k, self.engine.cfg.target_r)).filter(|&t| t > self.now).min()
+    }
+
+    /// The course's areas in the order it first comes to them, each with
+    /// where the learner stands in it.
+    pub fn areas(&self) -> Vec<AreaSummary> {
+        let mut areas: Vec<AreaSummary> = Vec::new();
+        for (k, content) in self.course.content.kcs.iter().enumerate() {
+            let st = &self.state.kcs[k];
+            let at = areas.iter().position(|a| a.name == content.area).unwrap_or_else(|| {
+                areas.push(AreaSummary { name: content.area.clone(), components: 0, set_aside: 0, mastered: 0, unstarted: 0 });
+                areas.len() - 1
+            });
+            let area = &mut areas[at];
+            if st.aside {
+                area.set_aside += 1;
+            } else {
+                area.components += 1;
+                area.mastered += u32::from(st.level >= self.engine.cfg.mastery_level);
+                area.unstarted += u32::from(st.mem.is_none());
+            }
+        }
+        areas
     }
 
     pub fn summary(&self, active: bool, started: bool) -> CourseSummary {
         let content = &self.course.content;
         let (due, ready_new) = self.queue();
         CourseSummary {
+            exam: self.state.exam,
             id: self.course.id,
             title: content.title.clone(),
             origin: content.origin.clone(),
-            provenance: if content.provenance == meno_engine::course::MODEL_GENERATED { Provenance::ModelGenerated } else { Provenance::Source },
+            provenance: match content.provenance.as_str() {
+                meno_engine::course::MODEL_GENERATED => Provenance::ModelGenerated,
+                meno_engine::course::MIXED => Provenance::Mixed,
+                _ => Provenance::Source,
+            },
             chunks: content.chunks.len() as u32,
-            components: content.kcs.len() as u32,
+            components: self.components(),
+            set_aside: content.kcs.len() as u32 - self.components(),
             mastered: self.mastered(),
             mastery_level: self.engine.cfg.mastery_level,
             due,
             ready_new,
-            unstarted: self.state.kcs.iter().filter(|s| s.mem.is_none()).count() as u32,
+            unstarted: self.planned().filter(|&k| self.state.kcs[k].mem.is_none()).count() as u32,
             placement: self.state.mode == Mode::Placement,
+            carried: self.state.kcs.iter().filter(|k| k.carried).count() as u32,
             started,
             next_due_ms: self.next_due(),
             active,
@@ -645,7 +789,7 @@ impl Scene<'_> {
             episodes: outcomes.len() as u32,
             recalled: outcomes.iter().filter(|&&r| r).count() as u32,
             mastered: self.mastered(),
-            components: self.state.kcs.len() as u32,
+            components: self.components(),
             mastery_level: self.engine.cfg.mastery_level,
             next_due_ms: self.next_due(),
             rejected_probes: tally.rejected_probes as u32,
@@ -653,12 +797,13 @@ impl Scene<'_> {
         }
     }
 
-    pub fn closed(&self, closed: &Closed, question: &str, answer: Option<&str>, hits: &[usize], turns: &[Turn], outcomes: &[bool]) -> ClosedEpisode {
+    pub fn closed(&self, closed: &Closed, hits: &[usize], turns: &[Turn], outcomes: &[bool]) -> ClosedEpisode {
         let r = &closed.record;
         let content = &self.course.content.kcs[r.kc];
         // The rubric says what the answer is, so it is spelt out only once
         // the answer has been reached or shown.
         let reveal = r.told || r.recalled;
+        let (last, earlier) = turns.split_last().map_or((None, &[][..]), |(last, earlier)| (Some(last), earlier));
         ClosedEpisode {
             kc: self.brief(r.kc),
             purpose: r.purpose.into(),
@@ -669,16 +814,19 @@ impl Scene<'_> {
             level_after: r.level_after,
             now_ms: self.now,
             next_due_ms: self.state.due_at(r.kc, self.engine.cfg.target_r),
-            question: question.to_string(),
-            answer: answer.filter(|a| !a.trim().is_empty()).map(str::to_string),
+            question: last.map(|turn| turn.question.clone()).unwrap_or_default(),
+            answer: last.filter(|turn| !turn.answer.trim().is_empty()).map(|turn| turn.answer.clone()),
+            verdict: last.map(|turn| turn.verdict),
             rubric: content.rubric.iter().enumerate().map(|(i, p)| RubricCheck { point: reveal.then(|| p.point.clone()), hit: hits.contains(&i) }).collect(),
             misconception: r.misconception.and_then(|m| self.misconception(r.kc, m)),
             prerequisite_checks: self.state.remediation.last().map(|f| f.suspects.iter().map(|&k| self.title(k)).collect()).unwrap_or_default(),
             credited: closed.credited.iter().map(|&(a, fraction)| FireCredit { kc: a as u32, title: self.title(a), fraction }).collect(),
             fire_trust: self.state.fire_trust(),
             source: if r.recalled && !r.told { passages(content, self.course) } else { Vec::new() },
-            turns: turns.to_vec(),
+            turns: earlier.to_vec(),
             progress: self.progress(outcomes),
+            can_dispute: false,
+            can_explain: reveal,
         }
     }
 
@@ -711,6 +859,7 @@ impl Scene<'_> {
                 KcNode {
                     kc: self.brief(k),
                     status,
+                    aside: st.aside,
                     belief: st.belief,
                     stability_days: st.mem.as_ref().map(|m| m.s),
                     due_ms: self.state.due_at(k, self.engine.cfg.target_r),
@@ -722,7 +871,7 @@ impl Scene<'_> {
                     practise_blocked: practise.err().map(str::to_string),
                     source: passages(content, self.course),
                     // Seen in a reveal, or reviewed directly at least once.
-                    source_locked: st.told_at.is_none() && (st.mem.is_none() || st.inferred),
+                    source_locked: !self.source_seen(k),
                     misconceptions: self.shown_misconceptions(k),
                 }
             })
@@ -731,6 +880,7 @@ impl Scene<'_> {
         let pairs = reports::predictions(records);
         SkillMap {
             course: summary,
+            areas: self.areas(),
             nodes,
             edges,
             fire_trust: (self.engine.cfg.fire && self.state.kcs.iter().any(|s| s.mem_credit.is_some())).then(|| self.state.fire_trust()),

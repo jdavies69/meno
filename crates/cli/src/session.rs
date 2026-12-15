@@ -6,7 +6,8 @@ use meno_core::{Engine, Kc, ProbeKind, Purpose, State, Ts};
 use meno_engine::controller::{Closed, Controller, Cx, SHORT_WAIT_MS, Step, StudyError};
 use meno_engine::llm::Llm;
 use meno_engine::store::{Course, Store};
-use meno_engine::{Res, guards, human};
+use meno_engine::guards::Worked;
+use meno_engine::{Res, guards, human, roles};
 use std::io::{BufRead, Write};
 
 pub struct Session<'a> {
@@ -34,6 +35,17 @@ enum Reply {
     Quit,
 }
 
+/// The case a question set, worked through, once it may be shown.
+fn show_worked(worked: Option<&Worked>, out: &mut dyn Write) -> Res<()> {
+    let Some(worked) = worked else { return Ok(()) };
+    writeln!(out, "\nWorked through:")?;
+    for (i, step) in worked.steps.iter().enumerate() {
+        writeln!(out, "  {}. {step}", i + 1)?;
+    }
+    writeln!(out, "  Result: {}", worked.result)?;
+    Ok(())
+}
+
 fn kind_label(kind: ProbeKind) -> &'static str {
     match kind {
         ProbeKind::Predict => "predict",
@@ -42,6 +54,7 @@ fn kind_label(kind: ProbeKind) -> &'static str {
         ProbeKind::EdgeCase => "edge case",
         ProbeKind::DevilsAdvocate => "devil's advocate",
         ProbeKind::Connect => "connect",
+        ProbeKind::Apply => "apply",
     }
 }
 
@@ -64,6 +77,7 @@ pub fn map(engine: &Engine, state: &State, course: &Course, now: Ts, out: &mut d
         let bar: String = (0..5).map(|i| if i < st.level { '#' } else { '.' }).collect();
         let recall = state.retrievability(k, now).map_or("   -".to_string(), |r| format!("{:3.0}%", r * 100.0));
         let due = match state.due_at(k, engine.cfg.target_r) {
+            _ if st.aside => "set aside".to_string(),
             Some(t) if t <= now => "due now".to_string(),
             Some(t) => format!("in {}", human(t - now)),
             None if st.belief.is_some_and(|b| b <= engine.cfg.diag.lo) => "to learn".to_string(),
@@ -81,8 +95,13 @@ pub fn map(engine: &Engine, state: &State, course: &Course, now: Ts, out: &mut d
         let slug: String = kc.slug.chars().take(width).collect();
         writeln!(out, "{slug:width$}  [{bar}]  {recall}  {due}{notes}")?;
     }
-    let learned = state.kcs.iter().filter(|s| s.level >= engine.cfg.mastery_level).count();
-    writeln!(out, "{learned} of {} at level {} or above.", state.kcs.len(), engine.cfg.mastery_level)?;
+    let planned = || state.kcs.iter().filter(|s| !s.aside);
+    let learned = planned().filter(|s| s.level >= engine.cfg.mastery_level).count();
+    writeln!(out, "{learned} of {} at level {} or above.", planned().count(), engine.cfg.mastery_level)?;
+    let aside = state.kcs.len() - planned().count();
+    if aside > 0 {
+        writeln!(out, "{aside} set aside, and not counted.")?;
+    }
     if engine.cfg.fire && state.kcs.iter().any(|s| s.mem_credit.is_some()) {
         writeln!(out, "Trust that practising a topic also refreshes its prerequisites: {:.0}%.", state.fire_trust() * 100.0)?;
     }
@@ -218,11 +237,33 @@ impl<'a> Session<'a> {
                     if let Some(c) = &abandoned {
                         self.after_close(c, out)?;
                     }
-                    write!(out, "Press enter when you have read it (:q to stop). ")?;
-                    out.flush()?;
-                    let mut line = String::new();
-                    if input.read_line(&mut line)? == 0 || matches!(line.trim(), ":q" | ":quit") {
-                        return Ok(());
+                    // The source is on the page, so a question about it gives nothing away.
+                    loop {
+                        write!(out, "Press enter when you have read it, or type a question about it (:q to stop). ")?;
+                        out.flush()?;
+                        let mut line = String::new();
+                        if input.read_line(&mut line)? == 0 || matches!(line.trim(), ":q" | ":quit") {
+                            return Ok(());
+                        }
+                        let question = line.trim();
+                        if question.is_empty() {
+                            break;
+                        }
+                        if question.chars().count() > roles::MAX_ASKED_CHARS {
+                            writeln!(out, "Ask a question of up to {} characters.", roles::MAX_ASKED_CHARS)?;
+                            continue;
+                        }
+                        match roles::ask(self.llm, &self.course.content.kcs[kc], &self.course.content.chunks, question) {
+                            Ok(roles::Asked::Answered(a)) => {
+                                writeln!(out, "\n{}", a.text)?;
+                                for quote in &a.grounding {
+                                    writeln!(out, "  Rests on: \"{quote}\"")?;
+                                }
+                                writeln!(out)?;
+                            }
+                            Ok(roles::Asked::NotInSource) => writeln!(out, "\nThe source above does not answer that, and nothing is made up to fill the gap.\n")?,
+                            Err(e) => writeln!(out, "\nCould not answer that: {e}\n")?,
+                        }
                     }
                 }
                 Step::Probe(asked) => {
@@ -251,6 +292,7 @@ impl<'a> Session<'a> {
 
                     let Some(answer) = answer else {
                         let gave = self.ctl.give_up(cx!(self), latency_ms)?;
+                        show_worked(gave.worked.as_ref(), out)?;
                         if let Some(c) = &gave.closed {
                             self.after_close(c, out)?;
                         }
@@ -268,15 +310,16 @@ impl<'a> Session<'a> {
                         Err(StudyError::Other(e)) => return Err(e),
                     };
                     if !asked.placement {
-                        let total = graded.rubric_points;
+                        let total = graded.score.points;
                         match graded.verdict {
-                            Verdict::Pass => writeln!(out, "Yes. {} of {total} points shown in your words.", graded.hits.len())?,
-                            Verdict::Vague => writeln!(out, "Not there yet: {} of {total} points shown in your words.", graded.hits.len())?,
+                            Verdict::Pass => writeln!(out, "Yes. {} of {total} points shown in your words.", graded.score.hits)?,
+                            Verdict::Vague => writeln!(out, "Not there yet: {} of {total} points shown in your words.", graded.score.hits)?,
                             Verdict::Wrong => writeln!(out, "No.")?,
                         }
                     } else {
                         writeln!(out, "Noted.")?;
                     }
+                    show_worked(graded.worked.as_ref(), out)?;
                     if let Some(c) = &graded.closed {
                         self.after_close(c, out)?;
                     }
@@ -356,6 +399,7 @@ mod tests {
                         (GradeCorrectness::Incorrect, vec![], false)
                     };
                     let out = GradeOut {
+                        question_checks: Vec::new(),
                         answer_completeness: hits.len() as f32,
                         rubric_hits: hits,
                         contradiction: String::new(),

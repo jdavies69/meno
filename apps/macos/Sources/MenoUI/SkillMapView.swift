@@ -5,15 +5,73 @@ import SwiftUI
 /// on every node. Layers and order come from the engine; this only places them.
 struct SkillMapView: View {
     @Bindable var model: AppModel
+    /// Statuses to pick out. None picked means all of them.
+    @State private var statuses: Set<NodeStatus> = []
+    @State private var query = ""
+    /// The area picked out. Nil is all of them.
+    @State private var area: String?
+    /// Nil fits the whole graph in view.
+    @State private var zoom: CGFloat?
+
+    /// A map this big is found by searching, not by reading every node.
+    private static let searchable = 13
+
+    private var asked: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var filtering: Bool { !statuses.isEmpty || !asked.isEmpty || area != nil }
+
+    private func matches(_ node: KcNode) -> Bool {
+        // A concept that is set aside is not due, new or anything else for now.
+        guard statuses.isEmpty || (statuses.contains(node.status) && !node.aside) else { return false }
+        guard area == nil || node.kc.area == area else { return false }
+        return asked.isEmpty || node.kc.title.localizedCaseInsensitiveContains(asked) || node.kc.statement.localizedCaseInsensitiveContains(asked)
+    }
+
+    /// Matches in reading order: by column, then down it.
+    private func found(in map: SkillMap) -> [KcNode] {
+        map.nodes.filter(matches).sorted { ($0.layer, $0.order) < ($1.layer, $1.order) }
+    }
+
+    /// Select the match after the selected one, so Return steps through them.
+    private func step(in map: SkillMap) {
+        let hits = found(in: map)
+        guard !hits.isEmpty else { return }
+        let at = hits.firstIndex { $0.kc.id == model.selected }
+        model.selected = hits[at.map { ($0 + 1) % hits.count } ?? 0].kc.id
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             if let map = model.map {
-                MapStats(map: map)
+                MapStats(map: map, statuses: $statuses)
+                if map.nodes.count >= Self.searchable {
+                    HStack(spacing: 10) {
+                        SearchField(text: $query) { step(in: map) }
+                        if filtering {
+                            let hits = found(in: map).count
+                            Text(hits == 0 ? "No concepts match" : "\(hits) of \(map.nodes.count)")
+                                .font(.ui(12))
+                                .monospacedDigit()
+                                .foregroundStyle(Palette.muted)
+                            Button("Clear") {
+                                query = ""
+                                statuses = []
+                                area = nil
+                            }
+                            .buttonStyle(SubtleButtonStyle())
+                        }
+                        Spacer(minLength: 0)
+                    }
+                }
                 if let problem = model.mapProblem {
                     ProblemRow(model: model, problem: problem)
                 }
-                Graph(map: map, selected: $model.selected)
+                // A course that has not been sorted has nothing to list here.
+                if map.areas.contains(where: { !$0.name.isEmpty }) {
+                    Areas(model: model, map: map, picked: $area)
+                }
+                Graph(map: map, selected: $model.selected,
+                      dimmed: filtering ? Set(map.nodes.filter { !matches($0) }.map(\.kc.id)) : [],
+                      zoom: $zoom)
                 if let node = map.nodes.first(where: { $0.kc.id == model.selected }) {
                     Inspector(model: model, map: map, node: node)
                 }
@@ -23,7 +81,7 @@ struct SkillMapView: View {
                 Card(padding: 20) {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("No course to map yet").font(.ui(18, weight: .semibold))
-                        Text("Add a course and its components appear here, linked by what depends on what.").foregroundStyle(Palette.muted)
+                        Text("Add a course and its concepts appear here, linked by what depends on what.").foregroundStyle(Palette.muted)
                         Button("Add a course") { model.tab = .courses }.buttonStyle(PrimaryButtonStyle()).padding(.top, 4)
                     }
                 }
@@ -63,33 +121,157 @@ extension NodeStatus {
 
 private struct MapStats: View {
     let map: SkillMap
+    @Binding var statuses: Set<NodeStatus>
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
-            (Text("\(map.course.mastered) / \(map.course.components)").fontWeight(.semibold).foregroundColor(Palette.foreground)
-                + Text(" at Level \(map.course.masteryLevel)+ · FIRe credit trust ")
-                + Text(map.fireTrust.map { "κ = \(Format.percent($0))" } ?? "κ —").fontWeight(.semibold).foregroundColor(Palette.foreground)
-                + Text(" · Calibration ")
-                + Text(map.logLoss.map { String(format: "%.2f", $0) } ?? "—").fontWeight(.semibold).foregroundColor(Palette.foreground)
-                + Text(map.logLoss == nil ? " (no predictions scored yet)" : " log loss"))
+            (Text("\(map.course.mastered) of \(map.course.components)").fontWeight(.semibold).foregroundColor(Palette.foreground)
+                + Text(map.course.setAside > 0 ? " mastered · \(map.course.setAside) set aside" : " mastered"))
                 .font(.ui(12.5))
                 .foregroundStyle(Palette.muted)
-                .help("κ is how far the engine trusts that passing a component also refreshes its prerequisites. Log loss scores its recall predictions over \(map.scored) reviews; lower is better.")
+                .help("Concepts at level \(map.course.masteryLevel) or above")
             Spacer(minLength: 8)
-            HStack(spacing: 11) {
-                legend("Mastered", .mastered)
+            HStack(spacing: 2) {
                 legend("Due", .due)
-                legend("Inferred", .inferred)
                 legend("New", .new)
+                legend("Learning", .learning)
+                legend("Mastered", .mastered)
+                legend("Inferred", .inferred)
             }
         }
     }
 
+    /// The key to the colours, and a way to pick one status out of the graph.
+    @ViewBuilder
     private func legend(_ text: String, _ status: NodeStatus) -> some View {
-        HStack(spacing: 5) {
-            Circle().fill(status.colour).frame(width: 7, height: 7)
-            Text(text).font(.ui(11.5)).foregroundStyle(Palette.muted)
+        let count = map.nodes.filter { $0.status == status && !$0.aside }.count
+        if count > 0 {
+            let on = statuses.contains(status)
+            Button {
+                if on { statuses.remove(status) } else { statuses.insert(status) }
+            } label: {
+                HStack(spacing: 5) {
+                    Circle().fill(status.colour).frame(width: 7, height: 7)
+                    Text(text).foregroundStyle(on ? Palette.foreground : Palette.muted)
+                    Text("\(count)").monospacedDigit().foregroundStyle(Palette.faint)
+                }
+                .font(.ui(11.5, weight: on ? .medium : .regular))
+                .padding(.horizontal, 7)
+                .frame(height: 22)
+                .background(on ? Palette.secondary : .clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(on ? Palette.border : .clear, lineWidth: 1))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(on ? "Show every concept" : "Pick out the \(count) \(text.lowercased())")
+            .accessibilityLabel("\(text), \(count)")
+            .accessibilityAddTraits(on ? .isSelected : [])
         }
+    }
+}
+
+private struct SearchField: View {
+    @Binding var text: String
+    let submit: () -> Void
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass").font(.system(size: 11, weight: .medium)).foregroundStyle(Palette.muted)
+            TextField("Find a concept", text: $text)
+                .textFieldStyle(.plain)
+                .font(.ui(12.5))
+                .focused($focused)
+                .onSubmit(submit)
+            if !text.isEmpty {
+                Button {
+                    text = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill").font(.system(size: 11)).foregroundStyle(Palette.faint)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear search")
+            }
+        }
+        .padding(.horizontal, 9)
+        .frame(width: 230, height: 28)
+        .background(Palette.card, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(focused ? Palette.primary.opacity(0.55) : Palette.border, lineWidth: 1))
+        .help("Return goes to the next match")
+    }
+}
+
+// MARK: - Areas
+
+/// The parts of the course: where the learner stands in each, and a way to
+/// stop studying one or to take it up again.
+private struct Areas: View {
+    let model: AppModel
+    let map: SkillMap
+    @Binding var picked: String?
+
+    var body: some View {
+        // One to a line: area names are too long to sit side by side.
+        VStack(spacing: 0) {
+            ForEach(Array(map.areas.enumerated()), id: \.element.name) { index, area in
+                if index > 0 { Hairline() }
+                row(area)
+            }
+        }
+        .background(Palette.card, in: RoundedRectangle(cornerRadius: Metrics.radius, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: Metrics.radius, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Metrics.radius, style: .continuous).strokeBorder(Palette.border, lineWidth: 1))
+    }
+
+    private func row(_ area: AreaSummary) -> some View {
+        let on = picked == area.name
+        let name = area.name.isEmpty ? "Not sorted yet" : area.name
+        let concepts = map.nodes.filter { $0.kc.area == area.name }
+        // Something has to be left to study.
+        let last = area.components == map.course.components
+        return HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Button {
+                picked = on ? nil : area.name
+            } label: {
+                Text(name)
+                    .font(.ui(13, weight: .medium))
+                    .foregroundStyle(area.components == 0 ? Palette.muted : Palette.foreground)
+                    .lineLimit(1)
+            }
+            .buttonStyle(.plain)
+            .layoutPriority(1)
+            .help(on ? "Show every concept" : "Pick these out in the map")
+            .accessibilityAddTraits(on ? .isSelected : [])
+            Text(standing(area)).font(.ui(12)).monospacedDigit().foregroundStyle(Palette.muted).lineLimit(1)
+            Spacer(minLength: 8)
+            if area.components > 0 {
+                Button("Set aside") {
+                    Task { await model.plan(concepts.filter { !$0.aside }.map(\.kc.id), aside: true) }
+                }
+                .buttonStyle(SubtleButtonStyle())
+                .disabled(model.working || model.planning || last)
+                .help(last ? "This is all that is left in the course" : "Stop asking about \(name). What you have learned is kept.")
+                .accessibilityLabel("Set aside \(name)")
+            } else {
+                Button("Bring back") {
+                    Task { await model.plan(concepts.map(\.kc.id), aside: false) }
+                }
+                .buttonStyle(SubtleButtonStyle())
+                .disabled(model.working || model.planning)
+                .help("Study \(name) again, from where you left it")
+                .accessibilityLabel("Bring back \(name)")
+            }
+        }
+        .padding(.leading, 16)
+        .padding(.trailing, 10)
+        .padding(.vertical, 4)
+        .background(on ? Palette.secondary : .clear)
+    }
+
+    private func standing(_ area: AreaSummary) -> String {
+        if area.components == 0 { return "Set aside" }
+        let mastered = "\(area.mastered) of \(area.components) mastered"
+        return area.setAside > 0 ? "\(mastered) · \(area.setAside) set aside" : mastered
     }
 }
 
@@ -143,31 +325,142 @@ private struct GraphLayout {
     }
 }
 
+/// Puts each child at its own frame, so the scroll view knows where it is.
+private struct Placed: Layout {
+    let frames: [CGRect]
+    let size: CGSize
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize { size }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (subview, frame) in zip(subviews, frames) {
+            subview.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY), proposal: ProposedViewSize(frame.size))
+        }
+    }
+}
+
 private struct Graph: View {
     let map: SkillMap
     @Binding var selected: UInt32?
+    /// Nodes a search or filter has set aside.
+    let dimmed: Set<UInt32>
+    @Binding var zoom: CGFloat?
+    @State private var width: CGFloat = Metrics.appWidth
+
+    /// The graph never takes more of the page than this; past it, it scrolls.
+    private static let tallest: CGFloat = 540
+    private static let stops: [CGFloat] = [0.4, 0.5, 0.65, 0.8, 1, 1.25]
 
     var body: some View {
-        GeometryReader { space in
-            let layout = GraphLayout(map: map, available: space.size.width)
-            ScrollView(.horizontal, showsIndicators: false) {
+        let layout = GraphLayout(map: map, available: width)
+        // The scale at which all of it is in view at once.
+        // A graph that all but fits is left at full size, to scroll a little.
+        let whole = min(width / layout.size.width, Self.tallest / layout.size.height)
+        let fit = whole > 0.9 ? 1 : max(0.3, whole)
+        let scale = zoom ?? fit
+        let scaled = CGSize(width: layout.size.width * scale, height: layout.size.height * scale)
+        let viewport = min(scaled.height, Self.tallest)
+        let axes: Axis.Set = scaled.height > viewport + 0.5 ? [.horizontal, .vertical] : .horizontal
+
+        ScrollViewReader { proxy in
+            ScrollView(axes, showsIndicators: scale > fit) {
                 ZStack(alignment: .topLeading) {
-                    Edges(map: map, layout: layout, selected: selected)
-                    ForEach(map.nodes, id: \.kc.id) { node in
-                        if let frame = layout.frames[node.kc.id] {
+                    Edges(map: map, layout: layout, selected: selected, dimmed: dimmed, scale: scale)
+                    Placed(frames: map.nodes.map { scaledFrame(layout.frames[$0.kc.id] ?? .zero, scale) }, size: scaled) {
+                        ForEach(map.nodes, id: \.kc.id) { node in
+                            let frame = layout.frames[node.kc.id] ?? .zero
                             NodeView(node: node, selected: selected == node.kc.id) { selected = node.kc.id }
                                 .frame(width: frame.width, height: frame.height)
-                                .offset(x: frame.minX, y: frame.minY)
+                                .scaleEffect(scale, anchor: .topLeading)
+                                .frame(width: frame.width * scale, height: frame.height * scale, alignment: .topLeading)
+                                .opacity(dimmed.contains(node.kc.id) ? 0.25 : node.aside ? 0.5 : 1)
+                                .help(scale < 0.8 ? node.kc.title : "")
+                                .id(node.kc.id)
                         }
                     }
                 }
-                .frame(width: layout.size.width, height: layout.size.height, alignment: .topLeading)
+                .frame(width: scaled.width, height: scaled.height, alignment: .topLeading)
+                .frame(minWidth: width, minHeight: viewport)
+            }
+            .onChange(of: selected) { _, id in
+                guard let id, scale > fit else { return }
+                withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(id, anchor: .center) }
             }
         }
-        .frame(height: GraphLayout.height(of: map))
+        .frame(height: viewport)
+        .background {
+            GeometryReader { space in
+                Color.clear
+                    .onAppear { width = space.size.width }
+                    .onChange(of: space.size.width) { _, new in width = new }
+            }
+        }
         .background(Palette.card, in: RoundedRectangle(cornerRadius: Metrics.radius, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: Metrics.radius, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: Metrics.radius, style: .continuous).strokeBorder(Palette.border, lineWidth: 1))
+        .overlay(alignment: .bottomTrailing) {
+            // Only a graph too big to read whole needs zooming.
+            if fit < 1 || zoom != nil {
+                ZoomControl(scale: scale, fitted: zoom == nil,
+                            smaller: Self.stops.last { $0 < scale - 0.01 },
+                            larger: Self.stops.first { $0 > scale + 0.01 }) { zoom = $0 }
+                    .padding(10)
+            }
+        }
         .accessibilityLabel("Prerequisite graph for \(map.course.title)")
+    }
+
+    private func scaledFrame(_ frame: CGRect, _ scale: CGFloat) -> CGRect {
+        CGRect(x: frame.minX * scale, y: frame.minY * scale, width: frame.width * scale, height: frame.height * scale)
+    }
+}
+
+private struct ZoomControl: View {
+    let scale: CGFloat
+    let fitted: Bool
+    let smaller: CGFloat?
+    let larger: CGFloat?
+    let set: (CGFloat?) -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
+            button("minus", "Zoom out", to: smaller)
+            Text("\(Int((scale * 100).rounded()))%")
+                .font(.ui(11, weight: .medium))
+                .monospacedDigit()
+                .foregroundStyle(Palette.muted)
+                .frame(width: 38)
+            button("plus", "Zoom in", to: larger)
+            Rectangle().fill(Palette.hairline).frame(width: 1, height: 14).padding(.horizontal, 3)
+            Button("Fit") { set(nil) }
+                .buttonStyle(.plain)
+                .font(.ui(11.5, weight: .medium))
+                .foregroundStyle(fitted ? Palette.faint : Palette.foreground)
+                .padding(.horizontal, 7)
+                .frame(height: 24)
+                .contentShape(Rectangle())
+                .disabled(fitted)
+                .help("Show the whole graph")
+        }
+        .padding(.horizontal, 3)
+        .background(Palette.card, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Palette.border, lineWidth: 1))
+    }
+
+    private func button(_ symbol: String, _ name: String, to target: CGFloat?) -> some View {
+        Button {
+            if let target { set(target) }
+        } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(target == nil ? Palette.faint : Palette.foreground)
+                .frame(width: 24, height: 24)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(target == nil)
+        .help(name)
+        .accessibilityLabel(name)
     }
 }
 
@@ -177,9 +470,12 @@ private struct Edges: View {
     let map: SkillMap
     let layout: GraphLayout
     let selected: UInt32?
+    let dimmed: Set<UInt32>
+    let scale: CGFloat
 
     var body: some View {
         Canvas { context, _ in
+            context.scaleBy(x: scale, y: scale)
             let touching = { (edge: KcEdge) in edge.prereq == selected || edge.dependent == selected }
             // Quiet edges first, so the highlighted ones lie on top.
             for edge in map.edges.sorted(by: { !touching($0) && touching($1) }) {
@@ -191,7 +487,8 @@ private struct Edges: View {
                 curve.move(to: start)
                 curve.addCurve(to: end, control1: CGPoint(x: start.x + bend, y: start.y), control2: CGPoint(x: end.x - bend, y: end.y))
                 let lit = touching(edge)
-                let colour = lit ? Palette.primary : Palette.foreground.opacity(0.22)
+                let aside = !lit && (dimmed.contains(edge.prereq) || dimmed.contains(edge.dependent))
+                let colour = lit ? Palette.primary : Palette.foreground.opacity(aside ? 0.07 : 0.22)
                 context.stroke(curve, with: .color(colour), style: StrokeStyle(lineWidth: lit ? 1.6 : 1.1, lineCap: .round))
 
                 var head = Path()
@@ -213,7 +510,7 @@ private struct Edges: View {
                 }
             }
         }
-        .frame(width: layout.size.width, height: layout.size.height)
+        .frame(width: layout.size.width * scale, height: layout.size.height * scale)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
@@ -235,7 +532,7 @@ private struct NodeView: View {
                 HStack(alignment: .center) {
                     Pips(level: node.kc.level, mastered: node.status == .mastered, size: 5.4)
                     Spacer(minLength: 4)
-                    Text(detail).font(.mono(10)).foregroundStyle(Palette.muted)
+                    Text(detail).font(.ui(10.5)).monospacedDigit().foregroundStyle(Palette.muted)
                 }
             }
             .padding(.horizontal, 11)
@@ -252,7 +549,7 @@ private struct NodeView: View {
             .contentShape(RoundedRectangle(cornerRadius: 10))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(node.kc.title), \(node.status.label), level \(node.kc.level) of 5")
+        .accessibilityLabel("\(node.kc.title), \(node.aside ? "set aside" : node.status.label), level \(node.kc.level) of 5")
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
@@ -267,10 +564,8 @@ private struct NodeView: View {
     }
 
     private var detail: String {
-        if let recall = node.kc.recall, let stability = node.stabilityDays {
-            return "\(Format.percent(recall)) · \(String(format: stability < 10 ? "%.1fd" : "%.0fd", stability))"
-        }
-        return "new"
+        if node.aside { return "Set aside" }
+        return node.kc.recall.map(Format.percent) ?? "New"
     }
 }
 
@@ -286,10 +581,21 @@ private struct Inspector: View {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(node.kc.title).font(.ui(16, weight: .semibold)).tracking(-0.2)
-                    Tag(text: node.kc.kind.label)
-                    if node.status == .due { Tag(text: "Due", tone: .warning) }
-                    if node.kc.inferred { Tag(text: "Inferred", tone: .info) }
+                    if node.aside {
+                        Tag(text: "Set aside").help("Nothing is asked about this. What you have learned is kept.")
+                    } else if node.status == .due {
+                        Tag(text: "Due", tone: .warning)
+                    }
+                    if node.kc.inferred {
+                        Tag(text: "Inferred", tone: .info).help("Placement suggests you know this already. It has not been asked yet.")
+                    }
                     Spacer(minLength: 8)
+                    Button(node.aside ? "Bring back" : "Set aside") {
+                        Task { await model.plan([node.kc.id], aside: !node.aside) }
+                    }
+                    .buttonStyle(SubtleButtonStyle())
+                    .disabled(model.working || model.planning || (!node.aside && map.course.components <= 1))
+                    .help(node.aside ? "Study this again, from where you left it" : "Stop asking about this. What you have learned is kept.")
                     Button("Practice") { Task { await model.practise(node.kc.id) } }
                         .buttonStyle(PrimaryButtonStyle())
                         .disabled(!node.canPractise || model.working)
@@ -300,25 +606,37 @@ private struct Inspector: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
 
-                HStack(spacing: 10) {
-                    cell("Mastery (\(node.kc.levelLabel))", "Level \(node.kc.level) / 5")
-                    if node.kc.inferred, let belief = node.belief {
-                        cell("Placement belief", Format.percent(Double(belief)))
-                    } else {
-                        cell("Predicted recall", node.kc.recall.map(Format.percent) ?? "—")
-                    }
-                    cell("FSRS stability", node.stabilityDays.map(Format.days) ?? "—")
-                    cell("Next review", node.dueMs == nil ? "—" : Format.due(at: node.dueMs, now: map.nowMs))
-                }
+                Hairline()
+                StatColumns(stats: stats)
+                Hairline()
 
-                FlowRow(spacing: 6) {
-                    gate("Unprompted pass", node.gates.unprompted)
-                    gate("Edge-case gate", node.gates.edgeCase)
-                    gate("Explain-why gate", node.gates.explainWhy)
-                    Tag(text: prerequisites)
-                    if node.lapses > 0 { Tag(text: "\(node.lapses) lapse\(node.lapses == 1 ? "" : "s")") }
+                VStack(alignment: .leading, spacing: 9) {
+                    if !node.kc.area.isEmpty {
+                        detail("Area") { Text(node.kc.area) }
+                    }
+                    detail("Type") { Text(node.kc.kind.label) }
+                    detail("Builds on") {
+                        if prerequisites.isEmpty {
+                            Text("Nothing. This is a starting point.")
+                        } else {
+                            links(prerequisites)
+                        }
+                    }
+                    if !dependents.isEmpty {
+                        detail("Leads to") { links(dependents) }
+                    }
+                    detail("For level 5") {
+                        FlowRow(spacing: 14) {
+                            gate("Answered without help", node.gates.unprompted)
+                            gate("Handled an edge case", node.gates.edgeCase)
+                            gate("Explained why", node.gates.explainWhy)
+                        }
+                    }
+                    if node.lapses > 0 {
+                        detail("Forgotten") { Text(node.lapses == 1 ? "Once" : "\(node.lapses) times") }
+                    }
                 }
-                .help("Level 5 needs all three gates: a pass with no help, a pass on an edge case, and a pass on an explain-why question.")
+                .font(.ui(12.5))
 
                 ForEach(node.misconceptions, id: \.id) { trap in
                     (Text("Shown before: ").fontWeight(.semibold) + Text(trap.belief))
@@ -332,55 +650,79 @@ private struct Inspector: View {
                 }
 
                 if node.sourceLocked && !model.peeked.contains(node.kc.id) {
+                    Hairline()
                     HStack(spacing: 9) {
                         Image(systemName: "lock").font(.system(size: 11)).foregroundStyle(Palette.muted)
-                        Text("Source passage hidden so your first recall stays unprompted.").font(.ui(12.5)).foregroundStyle(Palette.muted)
+                        Text("The source is hidden so your first answer comes from memory.").font(.ui(12.5)).foregroundStyle(Palette.muted)
                         Spacer(minLength: 8)
                         Button("Peek anyway") { model.peeked.insert(node.kc.id) }.buttonStyle(SubtleButtonStyle())
                     }
-                    .padding(.leading, 12)
-                    .padding(.trailing, 4)
-                    .padding(.vertical, 4)
-                    .background(Palette.secondary, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .padding(.vertical, -4)
                 } else if !node.source.isEmpty {
-                    EyebrowRow(title: "Verbatim source passage", trailing: SourceQuote.citation(node.source))
+                    Hairline()
+                    LabelRow(title: "Source", trailing: SourceQuote.citation(node.source))
                     SourceQuote(passages: node.source)
+                    #if os(macOS)
+                    if !node.aside {
+                        VideoExplanationButton(model: model, course: map.course, concept: node.kc)
+                    }
+                    #endif
                 }
             }
         }
     }
 
-    private func cell(_ label: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(label).font(.ui(11.5)).foregroundStyle(Palette.muted).lineLimit(1)
-            Text(value).font(.ui(14, weight: .semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
+    private var stats: [Stat] {
+        var out = [Stat(label: "Mastery", value: "Level \(node.kc.level) of 5", help: node.kc.levelLabel)]
+        if node.kc.inferred, let belief = node.belief {
+            out.append(Stat(label: "Placement estimate", value: Format.percent(Double(belief)), help: "How likely it is that you know this already, from your placement answers"))
+        } else {
+            out.append(Stat(label: "Recall now", value: node.kc.recall.map(Format.percent) ?? "—", help: "Your chance of recalling this right now"))
         }
-        .padding(.horizontal, 11)
-        .padding(.vertical, 9)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Palette.secondary, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        out.append(Stat(label: "Stability", value: node.stabilityDays.map(Format.days) ?? "—", help: "How long before your chance of recalling this falls to \(Format.percent(Double(map.targetRecall)))"))
+        out.append(Stat(label: "Next review", value: node.dueMs == nil ? "—" : Format.due(at: node.dueMs, now: map.nowMs)))
+        return out
+    }
+
+    /// A label and what it describes, in two columns.
+    private func detail(_ label: String, @ViewBuilder content: () -> some View) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(label).foregroundStyle(Palette.muted).frame(width: 82, alignment: .leading)
+            content().frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 
     private func gate(_ name: String, _ passed: Bool) -> some View {
         HStack(spacing: 5) {
             Image(systemName: passed ? "checkmark" : "circle").font(.system(size: 8.5, weight: .bold))
-            Text(name).font(.mono(11, weight: .medium))
+            Text(name)
         }
         .foregroundStyle(passed ? Palette.success : Palette.muted)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 3)
-        .background(passed ? Palette.success.tint : Palette.secondary, in: Capsule())
         .fixedSize()
-        .accessibilityLabel("\(name): \(passed ? "passed" : "not yet")")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(name): \(passed ? "done" : "not yet")")
     }
 
-    private var prerequisites: String {
-        let parents = map.edges.filter { $0.dependent == node.kc.id }.sorted { $0.weight > $1.weight }
-        guard !parents.isEmpty else { return "Root concept" }
-        let names = parents.compactMap { edge in
-            map.nodes.first { $0.kc.id == edge.prereq }.map { "\($0.kc.title) (\(String(format: "%.2f", edge.weight)))" }
+    /// Neighbours by name, each a way to go there.
+    private func links(_ nodes: [KcNode]) -> some View {
+        FlowRow(spacing: 12) {
+            ForEach(nodes, id: \.kc.id) { other in
+                Button(other.kc.title) { model.selected = other.kc.id }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Palette.primary)
+                    .help("Show \(other.kc.title)")
+            }
         }
-        return "Prereqs: " + names.joined(separator: ", ")
+    }
+
+    private var prerequisites: [KcNode] {
+        map.edges.filter { $0.dependent == node.kc.id }.sorted { $0.weight > $1.weight }
+            .compactMap { edge in map.nodes.first { $0.kc.id == edge.prereq } }
+    }
+
+    private var dependents: [KcNode] {
+        map.edges.filter { $0.prereq == node.kc.id }.sorted { $0.weight > $1.weight }
+            .compactMap { edge in map.nodes.first { $0.kc.id == edge.dependent } }
     }
 }
 

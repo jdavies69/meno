@@ -117,6 +117,15 @@ impl KcGraph {
         })
     }
 
+    /// The graph of the first `n` KCs alone, with the edges among them.
+    pub fn prefix(&self, n: usize) -> Self {
+        let n = n.min(self.n);
+        let edges: Vec<Edge> = (0..n)
+            .flat_map(|d| self.parents[d].iter().filter(move |&&(p, _)| p < n).map(move |&(p, w)| Edge { prereq: p, dependent: d, weight: w }))
+            .collect();
+        Self::new(n, &edges).expect("part of an acyclic graph is acyclic")
+    }
+
     pub fn len(&self) -> usize {
         self.n
     }

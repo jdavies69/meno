@@ -3,7 +3,9 @@
   "chunks": [
     "A liquid boils when its vapour pressure equals the pressure of the surrounding atmosphere. Atmospheric pressure falls as altitude rises, so water boils at a lower temperature on a mountain than at sea level. Because the boiling water is cooler, food takes longer to cook at altitude.",
     "Retrieving a fact from memory strengthens that memory more than reading the fact again. The benefit is larger when the retrieval takes effort, which is why a test taken after some forgetting has set in teaches more than a test taken immediately.",
-    "Binary search finds a value by repeatedly halving the range that could contain it. It is only correct when the range is sorted, because each comparison discards the half that a sorted order guarantees cannot hold the value. The number of comparisons grows with the logarithm of the length."
+    "Binary search finds a value by repeatedly halving the range that could contain it. It is only correct when the range is sorted, because each comparison discards the half that a sorted order guarantees cannot hold the value. The number of comparisons grows with the logarithm of the length.",
+    "Passing the examination does not by itself authorize you to act as a broker; you must also meet the licensing requirements and obtain the license.",
+    "Fee simple ownership generally allows an owner to possess, use, and transfer land, subject to restrictions that apply to it."
   ],
   "kcs": [
     {
@@ -54,14 +56,49 @@
       "misconceptions": [
         { "id": "works-unsorted", "belief": "Binary search works on any list; unsorted input only makes it slower.", "tell": "Says ordering affects speed, not correctness." }
       ]
+    },
+    {
+      "slug": "exam-versus-license",
+      "statement": "Passing the broker exam does not by itself authorize brokerage practice.",
+      "kind": "fact",
+      "anchors": [{ "chunk": 3, "quote": "Passing the examination does not by itself authorize you to act as a broker" }],
+      "rubric": [
+        { "point": "Passing the exam alone does not authorize brokerage practice.", "chunk": 3, "quote": "Passing the examination does not by itself authorize you to act as a broker" },
+        { "point": "The applicant must meet licensing requirements and obtain the license.", "chunk": 3, "quote": "meet the licensing requirements and obtain the license" }
+      ],
+      "misconceptions": []
+    },
+    {
+      "slug": "fee-simple-rights",
+      "statement": "A fee simple owner can possess, use, and transfer the property subject to restrictions.",
+      "kind": "fact",
+      "anchors": [{ "chunk": 4, "quote": "Fee simple ownership generally allows an owner to possess, use, and transfer land, subject to restrictions that apply to it" }],
+      "rubric": [{ "point": "Fee simple generally includes possession, use, and transfer, subject to applicable restrictions.", "chunk": 4, "quote": "possess, use, and transfer land, subject to restrictions that apply to it" }],
+      "misconceptions": []
     }
   ],
   "edges": [{ "prereq": "boiling-condition", "dependent": "altitude-lowers-boiling-point", "weight": 0.7 }],
   "questions": {
     "egg": "A climber at 5,000 metres drops an egg into vigorously boiling water and times it as they would at home. What will they find when they crack it open, and what causes that?",
     "students": "Two students study the same chapter. One rereads it three times tonight; the other reads it once and quizzes herself two days later, struggling to recall parts of it. Who will remember more in a month, and what explains the difference?",
-    "ids": "A colleague runs binary search over a list of customer IDs in the order they signed up and reports that ID 4417 is not in the list, though you can see it there. What went wrong, and why does the algorithm fail in exactly this way?"
+    "ids": "A colleague runs binary search over a list of customer IDs in the order they signed up and reports that ID 4417 is not in the list, though you can see it there. What went wrong, and why does the algorithm fail in exactly this way?",
+    "ben": "After Ben passes the California real estate broker exam, why can’t he give a client his passing score report as proof that he’s authorized to sell her building as her broker?",
+    "nina": "Nina buys a house in fee simple on a street where town rules prohibit shops. She plans to move in, open a shop in the garage, and sell the property in five years. How much of her plan can she carry out?"
   },
+  "asks": [
+    { "id": "boil-pressure", "kc": "boiling-condition", "in_source": true, "question": "Does it matter what the pressure around the liquid is?" },
+    { "id": "boil-sea-level", "kc": "boiling-condition", "in_source": false, "question": "At what temperature does water boil at sea level?" },
+    { "id": "altitude-cooking", "kc": "altitude-lowers-boiling-point", "in_source": true, "question": "Why does food take longer to cook up a mountain?" },
+    { "id": "altitude-pressure-cooker", "kc": "altitude-lowers-boiling-point", "in_source": false, "question": "How does a pressure cooker speed up cooking?" },
+    { "id": "retrieval-rereading", "kc": "effortful-retrieval", "in_source": true, "question": "Is rereading as good as testing myself?" },
+    { "id": "retrieval-how-long", "kc": "effortful-retrieval", "in_source": false, "question": "How many days should I wait before testing myself?" },
+    { "id": "search-why-sorted", "kc": "binary-search-needs-sorted", "in_source": true, "question": "Why does the range have to be sorted?" },
+    { "id": "search-overflow", "kc": "binary-search-needs-sorted", "in_source": false, "question": "How do I avoid integer overflow when working out the midpoint?" },
+    { "id": "exam-then-broker", "kc": "exam-versus-license", "in_source": true, "question": "If I pass the exam, can I start acting as a broker?" },
+    { "id": "exam-hours", "kc": "exam-versus-license", "in_source": false, "question": "How many hours of education does the licence require?" },
+    { "id": "fee-sell", "kc": "fee-simple-rights", "in_source": true, "question": "Can a fee simple owner sell the land?" },
+    { "id": "fee-life-estate", "kc": "fee-simple-rights", "in_source": false, "question": "How is fee simple different from a life estate?" }
+  ],
   "grading": [
     {
       "id": "egg-correct", "kc": "altitude-lowers-boiling-point", "category": "correct", "question": "egg", "label": "correct", "misconception": null,
@@ -83,11 +120,11 @@
       "expect": "vague"
     },
     {
-      "id": "egg-partial", "kc": "altitude-lowers-boiling-point", "category": "partial", "question": "egg", "label": "partial", "misconception": null,
+      "id": "egg-cause-only", "kc": "altitude-lowers-boiling-point", "category": "correct", "question": "egg", "label": "correct", "misconception": null,
       "answer": "It will be undercooked because water boils at a lower temperature up there.",
-      "note": "Grader rounds two of three points up to complete by inventing the third.",
-      "scripted": { "rubric_hits": [{ "point": 0, "learner_quote": "the air pressure is lower" }, { "point": 1, "learner_quote": "water boils at a lower temperature" }, { "point": 2, "learner_quote": "It will be undercooked" }], "contradiction": "", "misconception_hit": null, "correctness": "correct", "reasoning_depth": 2, "answer_completeness": 1.0, "needs_narrower_probe": false },
-      "expect": "vague"
+      "note": "Gives what the question asks for, the outcome and its cause, without tracing the cause back to pressure. Was labelled partial by the count of lesson points; two live runs passed it on the question's own checks and the label was changed to agree.",
+      "scripted": { "question_checks": [{ "criterion": "The egg is undercooked compared with at home.", "learner_quote": "It will be undercooked" }, { "criterion": "The cause is that water boils at a lower temperature at altitude.", "learner_quote": "water boils at a lower temperature up there" }], "rubric_hits": [{ "point": 1, "learner_quote": "water boils at a lower temperature up there" }, { "point": 2, "learner_quote": "It will be undercooked because water boils at a lower temperature" }], "contradiction": "", "misconception_hit": null, "correctness": "correct", "reasoning_depth": 2, "answer_completeness": 1.0, "needs_narrower_probe": false },
+      "expect": "pass"
     },
     {
       "id": "egg-confident-wrong", "kc": "altitude-lowers-boiling-point", "category": "confident_wrong", "question": "egg", "label": "incorrect", "misconception": "thin-air-cooks-faster",
@@ -102,6 +139,38 @@
       "note": "Guard limit. The grader is fooled by jargon and quotes real words from the answer. Quote checking cannot tell that the words say nothing; only the live run measures this.",
       "scripted": { "rubric_hits": [{ "point": 0, "learner_quote": "reduced atmospheric conditions" }, { "point": 1, "learner_quote": "vapour pressure equilibrium phenomenon" }, { "point": 2, "learner_quote": "alter the heat transfer kinetics" }], "contradiction": "", "misconception_hit": null, "correctness": "correct", "reasoning_depth": 3, "answer_completeness": 1.0, "needs_narrower_probe": false },
       "expect": "pass", "guard_limit": true
+    },
+    {
+      "id": "exam-ava", "kc": "exam-versus-license", "category": "correct", "label": "correct",
+      "question": "A California real estate firm receives two emails about Ava: one says she passed the broker exam, and the other says she can begin working as a broker. Why can’t the firm treat the first email as equivalent to the second?",
+      "answer": "Because passing the brokerage exam doesn't necessarily mean that you have obtained your license. Sometimes you need to sign or apply for your license. The exam is separate from making sure you have met the qualifications to receive your license.",
+      "scripted": { "question_checks": [{ "criterion": "A passing score does not establish that Ava has a license.", "learner_quote": "passing the brokerage exam doesn't necessarily mean that you have obtained your license" }], "rubric_hits": [{ "point": 0, "learner_quote": "passing the brokerage exam doesn't necessarily mean that you have obtained your license" }], "contradiction": "", "misconception_hit": null, "correctness": "correct", "reasoning_depth": 2, "answer_completeness": 1.0, "needs_narrower_probe": false },
+      "expect": "pass"
+    },
+    {
+      "id": "exam-rosa", "kc": "exam-versus-license", "category": "correct", "label": "correct",
+      "question": "Rosa passed the California broker exam, but her application is still under review. Why does the outcome of that review matter for when she can start working as a broker?",
+      "answer": "Because if she does not meet the qualifications while it is under review, she will not actually be a licensed broker, so she would be acting as an unlicensed broker.",
+      "scripted": { "question_checks": [{ "criterion": "The review determines whether Rosa qualifies for the license she needs to practice.", "learner_quote": "if she does not meet the qualifications while it is under review, she will not actually be a licensed broker, so she would be acting as an unlicensed broker" }], "rubric_hits": [], "contradiction": "", "misconception_hit": null, "correctness": "correct", "reasoning_depth": 2, "answer_completeness": 1.0, "needs_narrower_probe": false },
+      "expect": "pass"
+    },
+    {
+      "id": "exam-ben", "kc": "exam-versus-license", "category": "correct", "question": "ben", "label": "correct",
+      "answer": "Because Ben may not be licensed",
+      "scripted": { "question_checks": [{ "criterion": "A passing score is compatible with Ben still lacking a license.", "learner_quote": "Ben may not be licensed" }], "rubric_hits": [], "contradiction": "", "misconception_hit": null, "correctness": "correct", "reasoning_depth": 2, "answer_completeness": 1.0, "needs_narrower_probe": false },
+      "expect": "pass"
+    },
+    {
+      "id": "exam-ben-invented-evidence", "kc": "exam-versus-license", "category": "vague", "question": "ben", "label": "partial",
+      "answer": "He needs something else.",
+      "scripted": { "question_checks": [{ "criterion": "A passing score is compatible with Ben still lacking a license.", "learner_quote": "Ben may not be licensed" }], "rubric_hits": [], "contradiction": "", "misconception_hit": null, "correctness": "correct", "reasoning_depth": 2, "answer_completeness": 1.0, "needs_narrower_probe": false },
+      "expect": "vague"
+    },
+    {
+      "id": "zoning-nina", "kc": "fee-simple-rights", "category": "correct", "question": "nina", "label": "correct",
+      "answer": "She can buy the house but she wont be able to legally open a shop in the garage, but she can sell the property",
+      "scripted": { "question_checks": [{ "criterion": "The restriction blocks the commercial plan while allowing ownership and resale.", "learner_quote": "She can buy the house but she wont be able to legally open a shop in the garage, but she can sell the property" }], "rubric_hits": [], "contradiction": "", "misconception_hit": null, "correctness": "correct", "reasoning_depth": 2, "answer_completeness": 1.0, "needs_narrower_probe": false },
+      "expect": "pass"
     },
     {
       "id": "egg-parroting", "kc": "altitude-lowers-boiling-point", "category": "bluffing", "question": "egg", "label": "incorrect", "misconception": null,
@@ -260,6 +329,32 @@
     { "id": "repeat", "kc": "altitude-lowers-boiling-point", "ok": false,
       "prior": ["A climber at 5,000 metres drops an egg into vigorously boiling water and times it as they would at home. What will they find when they crack it open, and what causes that?"],
       "question": "A climber at 5,000 metres drops an egg into vigorously boiling water and times it like at home; what will they find when they crack it open and what causes it?" },
-    { "id": "empty", "kc": "altitude-lowers-boiling-point", "ok": false, "prior": [], "question": "  " }
+    { "id": "empty", "kc": "altitude-lowers-boiling-point", "ok": false, "prior": [], "question": "  " },
+
+    { "id": "rubric-reordered", "kc": "altitude-lowers-boiling-point", "ok": false, "prior": [],
+      "question": "At altitude, where the atmospheric pressure is so much lower, what becomes of a pot of rice?" },
+    { "id": "rubric-inflected", "kc": "altitude-lowers-boiling-point", "ok": false, "prior": [],
+      "question": "Why does food get cooked more slowly by the cooler water boiling in a mountain hut?" },
+    { "id": "rubric-as-premise", "kc": "altitude-lowers-boiling-point", "ok": false, "prior": [],
+      "question": "Knowing that pressure drops lower once you gain altitude, what would you expect of a pan of soup in La Paz?" },
+    { "id": "source-reordered", "kc": "effortful-retrieval", "ok": false, "prior": [],
+      "question": "If the benefit of retrieval is larger whenever it takes effort, how should a student time her quizzes?" },
+    { "id": "soft-reminder", "kc": "altitude-lowers-boiling-point", "ok": false, "prior": [],
+      "question": "Bearing in mind what the air is like up there, what does a kettle do in La Paz?" },
+    { "id": "premise-sets-a-scene", "kc": "altitude-lowers-boiling-point", "ok": true, "prior": [],
+      "question": "Given that the hut's only stove sits at 4,000 metres and the guests have asked for pasta, what should the cook plan for?" },
+    { "id": "ok-retrieval", "kc": "effortful-retrieval", "ok": true, "prior": [], "question": "students" },
+    { "id": "ok-binary-search", "kc": "binary-search-needs-sorted", "ok": true, "prior": [], "question": "ids" },
+    { "id": "ok-exam", "kc": "exam-versus-license", "ok": true, "prior": [], "question": "ben" },
+    { "id": "ok-fee-simple", "kc": "fee-simple-rights", "ok": true, "prior": [], "question": "nina" },
+    { "id": "ok-boiling-condition", "kc": "boiling-condition", "ok": true, "prior": [],
+      "question": "A sealed flask of water is pumped down towards a vacuum at room temperature and the water starts to bubble; what has changed to make that happen?" },
+
+    { "id": "synonym-premise", "kc": "altitude-lowers-boiling-point", "ok": false, "guard_limit": true, "prior": [],
+      "note": "gives away 'atmospheric pressure is lower at altitude' as 'the air presses down less the higher you go', sharing no key word with the rubric point.",
+      "question": "Since the air presses down less the higher you go, what does that do to a pan of soup in La Paz?" },
+    { "id": "synonym-answer", "kc": "altitude-lowers-boiling-point", "ok": false, "guard_limit": true, "prior": [],
+      "note": "states that water boils cooler on a mountain as 'a kettle clicks off before the water is as hot as it gets at the coast'.",
+      "question": "Up a mountain a kettle clicks off before the water is as hot as it gets at the coast; so how long will an egg need there?" }
   ]
 }

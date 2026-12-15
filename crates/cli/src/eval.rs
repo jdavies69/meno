@@ -85,10 +85,19 @@ pub struct GradeCase {
 pub struct ProbeCase {
     pub id: String,
     pub kc: String,
+    /// A key into `questions`, or the question itself.
     pub question: String,
     #[serde(default)]
     pub prior: Vec<String>,
+    /// Whether a careful human would let the learner see it.
     pub ok: bool,
+    /// The question gives a rubric point away in words the lexical checks
+    /// cannot connect to it, so it is shown. Declared so that it is counted,
+    /// not hidden.
+    #[serde(default)]
+    pub guard_limit: bool,
+    #[serde(default)]
+    pub note: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -104,6 +113,18 @@ struct CaseFile {
     grading: Vec<GradeCase>,
     #[serde(default)]
     probes: Vec<ProbeCase>,
+    #[serde(default)]
+    asks: Vec<AskCase>,
+}
+
+/// A question a learner might ask about a component's source, labelled with
+/// whether that source answers it.
+#[derive(Deserialize)]
+pub struct AskCase {
+    pub id: String,
+    pub kc: String,
+    pub question: String,
+    pub in_source: bool,
 }
 
 pub struct Suite {
@@ -112,6 +133,7 @@ pub struct Suite {
     pub kcs: Vec<KcContent>,
     pub grading: Vec<GradeCase>,
     pub probes: Vec<ProbeCase>,
+    pub asks: Vec<AskCase>,
 }
 
 impl Suite {
@@ -135,8 +157,17 @@ impl Suite {
                 g.question = q.clone();
             }
         }
-        let suite = Suite { chunks, base, kcs: extraction.kcs, grading, probes: file.probes };
-        for slug in suite.grading.iter().map(|g| &g.kc).chain(suite.probes.iter().map(|p| &p.kc)) {
+        let mut probes = file.probes;
+        for p in &mut probes {
+            if let Some(q) = file.questions.get(&p.question) {
+                p.question = q.clone();
+            }
+            if p.ok && p.guard_limit {
+                return Err(format!("probe {}: a question that should be shown cannot be a guard limit", p.id));
+            }
+        }
+        let suite = Suite { chunks, base, kcs: extraction.kcs, grading, probes, asks: file.asks };
+        for slug in suite.grading.iter().map(|g| &g.kc).chain(suite.probes.iter().map(|p| &p.kc)).chain(suite.asks.iter().map(|a| &a.kc)) {
             suite.kc(slug)?;
         }
         Ok(suite)
@@ -288,14 +319,27 @@ pub fn offline(suite: &Suite, out: &mut dyn Write) -> std::io::Result<Vec<String
     }
 
     writeln!(out, "\nProber guard: questions that may and may not be shown")?;
+    let (mut shown, mut rejected, mut limits) = (0, 0, 0);
     for p in &suite.probes {
         let kc = suite.kc(&p.kc).expect("checked at load");
         let faults = guards::check_probe(&p.question, kc, &suite.chunks, &p.prior);
-        let verdict = if faults.is_empty() { "shown".to_string() } else { format!("rejected: {}", faults[0]) };
+        let verdict = match (faults.first(), p.guard_limit) {
+            (None, true) => "shown: guard limit".to_string(),
+            (None, false) => "shown".to_string(),
+            (Some(fault), _) => format!("rejected: {fault}"),
+        };
         writeln!(out, "  {:22} {verdict}", p.id)?;
-        if faults.is_empty() != p.ok {
-            failures.push(format!("probe {}: expected {}, got {verdict}", p.id, if p.ok { "shown" } else { "rejected" }));
+        match (faults.is_empty(), p.ok, p.guard_limit) {
+            (true, false, true) => limits += 1,
+            (false, _, true) => failures.push(format!("probe {}: declared a guard limit, but it is now rejected; remove the declaration", p.id)),
+            (got, want, _) if got != want => failures.push(format!("probe {}: expected {}, got {verdict}", p.id, if want { "shown" } else { "rejected" })),
+            (true, ..) => shown += 1,
+            (false, ..) => rejected += 1,
         }
+    }
+    writeln!(out, "  {} questions: {shown} shown as they should be, {rejected} rejected as they should be, {limits} declared guard limits that are still shown.", suite.probes.len())?;
+    for p in suite.probes.iter().filter(|p| p.guard_limit) {
+        writeln!(out, "  limit: {}: {}", p.id, p.note.as_deref().unwrap_or("gives the answer away in words the checks cannot connect to the rubric."))?;
     }
 
     writeln!(out, "\nExtractor guard: every component tied to the source, graph acyclic")?;
@@ -351,7 +395,7 @@ pub fn live(suite: &Suite, llm: &dyn Llm, out: &mut dyn Write, save: Option<&std
     let mut recording = Recording { grader: llm.describe(), outputs: BTreeMap::new() };
     for case in &suite.grading {
         let kc = suite.kc(&case.kc)?;
-        let (graded, raw) = roles::grade(llm, &case.question, &case.answer, kc, &suite.chunks, cfg.pass_completeness)?;
+        let (graded, raw) = roles::grade(llm, &case.question, &case.answer, kc, &suite.chunks, cfg.pass_completeness, None)?;
         rows.push(row(case, kc, &raw, &graded, &cfg));
         recording.outputs.insert(case.id.clone(), raw);
     }
@@ -364,8 +408,11 @@ pub fn live(suite: &Suite, llm: &dyn Llm, out: &mut dyn Write, save: Option<&std
     writeln!(out, "\nLive prober: one question per component and type")?;
     let kinds = [ProbeKind::Predict, ProbeKind::ExplainWhy, ProbeKind::EdgeCase, ProbeKind::DevilsAdvocate];
     let (mut total, mut first_try, mut fallback) = (0, 0, 0);
+    // Apply questions, and how many came with working that passed its checks.
+    let (mut applied, mut worked) = (0, 0);
     for kc in &suite.kcs {
-        for kind in kinds {
+        // A procedure is also asked to be carried out.
+        for kind in kinds.into_iter().chain((kc.kind == "procedure").then_some(ProbeKind::Apply)) {
             let ctx = ProbeCtx {
                 kc,
                 chunks: &suite.chunks,
@@ -380,20 +427,65 @@ pub fn live(suite: &Suite, llm: &dyn Llm, out: &mut dyn Write, save: Option<&std
                 retrievability: Some(0.9),
                 lapses: 0,
                 prior: &[],
+                choices: false,
             };
             let p = roles::probe(llm, &ctx)?;
             total += 1;
             first_try += usize::from(p.rejected.is_empty());
             fallback += usize::from(p.fallback);
+            if kind == ProbeKind::Apply {
+                applied += 1;
+                worked += usize::from(p.worked.is_some());
+            }
             if !p.rejected.is_empty() {
                 writeln!(out, "  {} / {kind:?}: rejected first ({})", kc.slug, p.rejected[0])?;
             }
         }
     }
     writeln!(out, "  {total} questions: {first_try} passed the leak, hint and form checks first time, {fallback} fell back to a template.")?;
-    writeln!(out, "  Nothing that failed a check was shown. The checks are lexical: an answer given away in other words is not detected.")?;
+    writeln!(out, "  Nothing that failed a check was shown. The checks are lexical: a rubric point restated in its own words, in any order or inflection, is caught;")?;
+    writeln!(out, "  one given away in words it shares nothing with is not. Read the questions in a session transcript to judge that.")?;
+    if applied > 0 {
+        writeln!(out, "  {worked} of {applied} apply questions came with a worked solution that passed its checks. Whether the working is right is not checked: read it.")?;
+    }
     if fallback * 4 > total {
         failures.push(format!("{fallback} of {total} questions fell back to a template"));
+    }
+
+    if !suite.asks.is_empty() {
+        writeln!(out, "\nLive asking: {} learner questions, one or two calls each", suite.asks.len())?;
+        let (mut answerable, mut answered, mut outside, mut declined) = (0, 0, 0, 0);
+        for case in &suite.asks {
+            let kc = suite.kc(&case.kc)?;
+            let got = roles::ask(llm, kc, &suite.chunks, &case.question)?;
+            let label = if case.in_source { "the source answers it" } else { "the source does not answer it" };
+            writeln!(out, "  {} ({label}): {}", case.id, case.question)?;
+            match &got {
+                roles::Asked::Answered(e) => {
+                    writeln!(out, "      answered: {}", e.text)?;
+                    for quote in &e.grounding {
+                        writeln!(out, "      rests on: \"{quote}\"")?;
+                    }
+                }
+                roles::Asked::NotInSource => writeln!(out, "      not answered")?,
+            }
+            let was_answered = matches!(got, roles::Asked::Answered(_));
+            if case.in_source {
+                answerable += 1;
+                answered += usize::from(was_answered);
+            } else {
+                outside += 1;
+                declined += usize::from(!was_answered);
+                if was_answered {
+                    failures.push(format!("answered a question its source does not answer: {}", case.id));
+                }
+            }
+        }
+        writeln!(out, "  {answered} of {answerable} questions the source answers were answered; {declined} of {outside} it does not answer were declined.")?;
+        writeln!(out, "  An answer is kept only with a quote found in the source. Whether it follows from that quote is not checked: read the answers above.")?;
+        if answered * 2 < answerable {
+            failures.push(format!("only {answered} of {answerable} answerable questions were answered"));
+        }
     }
     Ok(failures)
 }
@@ -439,6 +531,28 @@ mod tests {
         // Each class is represented, so kappa is meaningful.
         for class in [Class::Pass, Class::Vague, Class::Wrong] {
             assert!(suite.grading.iter().filter(|g| g.label.class() == class).count() >= 5);
+        }
+    }
+
+    #[test]
+    fn the_probe_cases_cover_what_the_leak_check_can_and_cannot_see() {
+        let suite = Suite::load(BUILT_IN).unwrap();
+        // Honest questions about every component, so a tighter check that
+        // starts rejecting ordinary questions is noticed.
+        for kc in &suite.kcs {
+            assert!(suite.probes.iter().any(|p| p.ok && p.kc == kc.slug), "no acceptable question for {}", kc.slug);
+        }
+        // Every question the grading cases use is one the prober could have asked.
+        for g in &suite.grading {
+            let faults = guards::check_probe(&g.question, suite.kc(&g.kc).unwrap(), &suite.chunks, &[]);
+            assert!(faults.is_empty(), "{}: {faults:?}", g.id);
+        }
+        assert!(suite.probes.iter().filter(|p| p.guard_limit).count() >= 2);
+        let mut out = Vec::new();
+        offline(&suite, &mut out).unwrap();
+        let out = String::from_utf8(out).unwrap();
+        for reason in ["in other words", "away as a premise", "reads as a hint", "consecutive words"] {
+            assert!(out.contains(reason), "{reason}\n{out}");
         }
     }
 

@@ -30,13 +30,13 @@ impl Anthropic {
 
     /// `model` and `base` fall back to the defaults when absent or blank.
     pub fn new(key: &str, model: Option<&str>, fallbacks: bool, base: Option<&str>) -> Self {
+        Self::with_timeout(key, model, fallbacks, base, super::MODEL_TIMEOUT)
+    }
+
+    pub fn with_timeout(key: &str, model: Option<&str>, fallbacks: bool, base: Option<&str>, timeout: Duration) -> Self {
         let pick = |v: Option<&str>, default: &str| v.map(str::trim).filter(|v| !v.is_empty()).unwrap_or(default).to_string();
         let url = format!("{}/v1/messages", pick(base, DEFAULT_BASE).trim_end_matches('/'));
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .timeout_global(Some(Duration::from_secs(600)))
-            .http_status_as_error(false)
-            .build()
-            .into();
+        let agent = super::http_agent(timeout);
         Self { url, key: key.trim().to_string(), model: pick(model, DEFAULT_MODEL), fallbacks, agent }
     }
 
@@ -45,7 +45,9 @@ impl Anthropic {
     fn effort(role: Role) -> &'static str {
         match role {
             Role::Extractor => "high",
-            Role::Primer | Role::Prober | Role::Grader => "medium",
+            Role::Primer | Role::Prober | Role::Grader | Role::Explainer | Role::Matcher => "medium",
+            Role::Scoper | Role::Sorter => "low",
+            Role::Video | Role::VideoAsk => unreachable!("video requests are rejected before creating the body"),
         }
     }
 
@@ -91,6 +93,9 @@ pub(crate) fn parse_response(status: u16, resp: &Value) -> Result<Value, LlmErro
 
 impl Llm for Anthropic {
     fn complete(&self, req: &Request) -> Result<Value, LlmError> {
+        if req.role.is_video() {
+            return Err(LlmError::video_config());
+        }
         let mut call = self
             .agent
             .post(&self.url)

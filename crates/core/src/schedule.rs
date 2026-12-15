@@ -18,7 +18,11 @@ pub enum Action {
 }
 
 /// Rotate question types so the same KC is never asked the same way twice running.
-fn pick_kind(st: &KcState, has_parents: bool) -> ProbeKind {
+///
+/// A procedure is also asked to be carried out. That comes second in its
+/// rotation, so the first question on it, and any placement asks, is one
+/// that can be answered without working a case through.
+fn pick_kind(st: &KcState, has_parents: bool, procedure: bool) -> ProbeKind {
     if st.level >= 4 && !st.edge_pass {
         return if st.episodes.is_multiple_of(2) { ProbeKind::EdgeCase } else { ProbeKind::DevilsAdvocate };
     }
@@ -26,7 +30,11 @@ fn pick_kind(st: &KcState, has_parents: bool) -> ProbeKind {
         return ProbeKind::ExplainWhy;
     }
     let kinds: &[ProbeKind] = if has_parents { &ProbeKind::ALL } else { &ProbeKind::ALL[..4] };
-    kinds[st.episodes as usize % kinds.len()]
+    match st.episodes as usize % (kinds.len() + usize::from(procedure)) {
+        1 if procedure => ProbeKind::Apply,
+        i if procedure && i > 1 => kinds[i - 1],
+        i => kinds[i],
+    }
 }
 
 fn rotate(kind: ProbeKind) -> ProbeKind {
@@ -60,10 +68,18 @@ impl Engine {
             return open(kc, Purpose::Remediate);
         }
 
+        // Complete independent exam checks before waiting for a spaced review.
+        if state.exam && let Some(k) = state.last_kc.into_iter().chain(self.graph.topo().iter().copied()).find(|&k| {
+            let st = &state.kcs[k];
+            !st.aside && st.level < 4 && st.mem.is_some() && self.ready(state, k)
+        }) {
+            return open(k, Purpose::Review);
+        }
+
         // Due reviews.
         let target = f64::from(self.cfg.target_r);
         let r: Vec<Option<f64>> = (0..state.kcs.len()).map(|k| state.retrievability(k, now)).collect();
-        let due = |k: Kc| r[k].is_some_and(|r| r <= target);
+        let due = |k: Kc| !state.kcs[k].aside && r[k].is_some_and(|r| r <= target);
         let rested = |k: Kc| {
             state.last_kc != Some(k)
                 || state.kcs[k].last_explicit.is_none_or(|t| now - t >= self.cfg.min_repeat_gap_ms)
@@ -89,7 +105,7 @@ impl Engine {
             .map(|c| c.0);
 
         // New material, prerequisites first.
-        let fresh = self.graph.topo().iter().copied().find(|&k| state.kcs[k].mem.is_none() && self.ready(state, k));
+        let fresh = self.graph.topo().iter().copied().find(|&k| state.kcs[k].mem.is_none() && !state.kcs[k].aside && self.ready(state, k));
 
         let introduce = |f: Kc| self.introduce(state, f);
         match (review, fresh) {
@@ -104,6 +120,7 @@ impl Engine {
                     .map(|t| t + self.cfg.min_repeat_gap_ms)
                     .min();
                 let next_due = (0..state.kcs.len())
+                    .filter(|&k| !state.kcs[k].aside)
                     .filter_map(|k| state.due_at(k, self.cfg.target_r))
                     .filter(|&t| t > now)
                     .min();
@@ -114,7 +131,8 @@ impl Engine {
 
     /// The first question of a new episode on `kc`.
     fn open(&self, state: &State, kc: Kc, purpose: Purpose) -> Action {
-        Action::Probe { kc, probe: pick_kind(&state.kcs[kc], !self.graph.parents(kc).is_empty()), depth: 0, purpose }
+        // A question that connects to a prerequisite needs one that is being taught.
+        Action::Probe { kc, probe: pick_kind(&state.kcs[kc], !self.planned_parents(state, kc).is_empty(), self.procedures.contains(&kc)), depth: 0, purpose }
     }
 
     /// First exposure: from the source if placement found the learner does
@@ -129,6 +147,9 @@ impl Engine {
     /// is asked out of turn while placement is still measuring.
     pub fn practise(&self, state: &State, kc: Kc) -> Result<Action, &'static str> {
         let st = state.kcs.get(kc).ok_or("that component is not in the course")?;
+        if st.aside {
+            return Err("it is set aside; bring it back first");
+        }
         if state.mode == Mode::Placement {
             return Err("placement is still running; finish or skip it first");
         }
@@ -150,8 +171,26 @@ impl Engine {
         }
     }
 
-    /// Every KC is at the target level.
+    /// Every KC in the plan is at the target level.
     pub fn mastered(&self, state: &State) -> bool {
-        state.kcs.iter().all(|st| st.level >= self.cfg.mastery_level)
+        state.kcs.iter().all(|st| st.aside || st.level >= self.cfg.mastery_level)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ProbeKind::*;
+
+    #[test]
+    fn only_a_procedure_is_asked_to_apply_and_never_first() {
+        let at = |episodes: u32, parents: bool, procedure: bool| pick_kind(&KcState { episodes, ..KcState::default() }, parents, procedure);
+        assert!((0..24).all(|n| at(n, false, false) != Apply && at(n, true, false) != Apply));
+        assert_eq!((0..6).map(|n| at(n, false, true)).collect::<Vec<_>>(), [Predict, Apply, ExplainWhy, DebugFlaw, EdgeCase, Predict]);
+        // With a prerequisite to connect to, the rest of the rotation follows as it did.
+        assert_eq!((0..8).map(|n| at(n, true, true)).collect::<Vec<_>>(), [Predict, Apply, ExplainWhy, DebugFlaw, EdgeCase, Connect, DevilsAdvocate, Predict]);
+        // The gates for the top level still come first.
+        let st = KcState { level: 4, episodes: 1, ..KcState::default() };
+        assert_eq!(pick_kind(&st, false, true), DevilsAdvocate);
     }
 }

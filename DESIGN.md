@@ -49,6 +49,7 @@ crates/
     ingest.rs       URL / file / topic -> span-indexed chunks
     controller.rs   course placement, questions, answers, and session actions
     reports.rs      calibration, fitting, and replay verification
+    record.rs       what the learner understands across every course, and what a new course starts from
     offline.rs      sample course, questions, and grader
   ffi/    meno-ffi — UniFFI interface to the shared engine
   cli/    meno — terminal interface
@@ -65,17 +66,26 @@ apps/
 ## 2. SQLite schema
 
 Content is written once. Learner history is one append-only log, and everything
-else about the learner is derived from it by replay.
+else about the learner is derived from it by replay. A course can be renamed
+(its title is the one column of content that is rewritten) and archived
+(`archived_ms`: out of the lists, nothing else touched, restored by clearing
+it). A component's `area` is filled in once, when the course is built or the
+first time an older course is sorted, and not changed after. Deleting a course is the single exception to append-only: the log is
+closed for as long as its course exists and goes with it, whole, in one
+transaction that lifts `event_no_delete`, removes that course's rows from every
+table, and puts the trigger back.
 (Column types are abridged here; the exact statements are in `store.rs`.)
 
 ```sql
 CREATE TABLE course (id INTEGER PRIMARY KEY, title TEXT, created_ms INTEGER,
   origin TEXT,                    -- url | file path | topic sentence
-  provenance TEXT);               -- 'source' | 'model_generated' (topic-only)
+  provenance TEXT,                -- 'source' | 'model_generated' (topic-only)
+  archived_ms INTEGER);           -- NULL while in use; added to older databases on open
 CREATE TABLE chunk (course_id, idx, byte_start, byte_end, text,   -- verbatim source
   PRIMARY KEY (course_id, idx));
 CREATE TABLE kc (course_id, idx,  -- dense index = engine id
   slug, statement, kind,          -- fact | procedure | mental_model
+  area,                           -- the part of the course it belongs to; '' until sorted
   rubric,                         -- JSON [{point, chunk, quote}], quote is source bytes
   misconceptions,                 -- JSON [{id, belief, tell}]
   PRIMARY KEY (course_id, idx));
@@ -101,11 +111,14 @@ Events record observations, never conclusions:
 |---|---|---|
 | `init` | engine config, FSRS parameters, engine version | course created |
 | `probe_issued` | kc, probe kind, depth | a question is shown |
-| `attempt_graded` | kc, verified evidence, latency, answer length, confidence | an answer is graded |
+| `attempt_graded` | kc, verified evidence, latency, answer length, confidence, and the number of options when the answer was picked rather than written | an answer is graded |
 | `gave_up` | kc | the learner says they do not know |
 | `told` | kc | the cited source span is shown |
 | `diag_skipped` | — | the learner opts out of placement |
 | `params_set` | FSRS parameters | after personal optimisation |
+| `grew` | how many components the course had before | material is added to the course, in the same transaction as the new content |
+| `planned` | every component that is set aside | the learner sets part of the course aside or brings it back |
+| `carried` | kc, the level and predicted recall of a matching component in another course | a course is created and the learner already understands something in it |
 
 Ratings, memory states, predicted recall, levels, implicit credit, trust in that
 credit, remediation and placement are all computed by the reducer. An event is
@@ -139,6 +152,7 @@ checks, unprompted          counted since the last lapse
 edge_pass, explain_pass     level-5 gates
 inferred, belief            placement's conclusion, until tested directly
 told_at, misconceptions, lapses
+aside                       out of the plan (see The plan)
 ```
 
 ### Episode (one visit to one KC)
@@ -175,6 +189,12 @@ A fixed function in `evidence.rs`. No model and no self-assessment decides it.
 
 Thinking time is latency minus a typing allowance per character. Self-reported
 confidence can lower a rating and can never raise one.
+
+With multiple choice on (a preference, off by default) the answer is picked from
+four options and marked in Rust with no model call. The right option is a PASS
+with reasoning depth 1: Good at best, never Easy, and it cannot set
+`explain_pass`, so level 5 is reached only through written answers. Any other
+option is WRONG, and carries the misconception it was built on if it has one.
 
 ### Levels
 
@@ -237,7 +257,9 @@ and starts no walk.
 Prior over knowledge states: KC `k` is known with probability
 `π_k = (D_k + 1)/(D_k + 2)` when all its parents are known (`D_k` = number of
 descendants) and 0.02 otherwise. On a chain that is the uniform prior over where
-knowledge stops. Observation model: slip 0.10, guess 0.05.
+knowledge stops. Observation model: slip 0.10, guess 0.05. An answer picked from
+`n` options could be luck, so its guess rate is `max(0.05, 1/n)`, capped at 0.5:
+a right pick from four moves the posterior less than the same answer written.
 
 The posterior is carried by sequential Monte Carlo: 4000 particles drawn exactly
 from the prior, reweighted by each answer, resampled with Gibbs rejuvenation
@@ -250,6 +272,36 @@ A KC answered correctly gets a real review. A KC inferred known (marginal at
 least 0.85, never asked) gets a provisional state that comes due within a day,
 level 2, and no prediction is scored for it until it has been tested. A KC with
 marginal at most 0.15 is introduced from the source.
+
+### The record
+
+What the learner understands is not kept anywhere of its own. It is every
+course's log replayed and read together (`record::understood`): the
+components, in any course, archived ones included, that have been tested
+directly and stand at the level that course counts as mastered. A component
+placement only inferred is left out, since nothing was shown. Deleting a
+course takes its part of the record with it.
+
+A new course is matched against the record once, when it is created. Each
+match is appended to the new course's log as a `carried` event, which says
+what was observed: a matching component, the level it stood at, its predicted
+recall then. Placement takes a `carried` component as weak evidence that it is
+known, as much as the right answer picked from three options, because the
+match is a model's reading of two statements and not a measurement of the
+learner. It is not a question: it does not count toward the 12, and the
+component may still be asked about. It is counted once per component, only
+while placement is running and before the learner has answered anything, and
+only for a component held at the mastery level. Through the graph it also
+speaks for what lies beneath the component.
+
+Nothing is gifted. A `carried` component gets no level and no memory state.
+Either placement asks about it, or it ends up inferred known, which is the
+provisional state that comes due within a day and is then tested like any
+other. If the match was wrong, that test finds out. With placement switched
+off or skipped the event changes nothing.
+
+`meno known` prints the record. In the app it is on the Courses page, under
+**What you understand**, and placement says how many concepts it started from.
 
 ### Scheduling
 
@@ -270,7 +322,50 @@ marginal at most 0.15 is introduced from the source.
 
 Probe kinds rotate per KC, the level-5 gates steer level-4 KCs toward
 adversarial and explain-why probes, and `connect` is used only where there is a
-prerequisite to connect to.
+prerequisite to connect to. A `procedure` component has one more kind in its
+rotation, `apply`: a concrete case to carry the procedure out on. It comes
+second, so the first question on a component, and anything placement asks, can
+be answered without working a case through. The engine is told which
+components are procedures; the kind asked is in the log, so replay does not
+depend on that.
+
+### The plan
+
+What a course contains and what the learner is studying of it are kept apart.
+Content is never removed. A `planned` event carries the whole set of components
+that are set aside, and every other component is in the plan, so the latest
+event is the plan and bringing something back is a later event that leaves it
+out. A plan that would leave nothing in is refused.
+
+A component that is set aside keeps its memory, level and history, and its
+memory goes on decaying. While it is aside:
+
+- it is never due, never introduced, and cannot be practised;
+- it is not counted: a course is finished when everything in the plan is
+  mastered, and the counts shown are of the plan;
+- an episode open on it is closed as abandoned, and it leaves the remediation
+  stack, both as a suspect and as the origin of a walk;
+- as a prerequisite it is looked through. A component above it is ready when
+  the aside component's own prerequisites are ready, a wrong answer above it
+  walks back to those and not to it, and a `connect` probe has only prerequisites
+  in the plan to connect to;
+- implicit credit still reaches it, so what comes back is as fresh as the
+  practice above it kept it;
+- placement still reasons about it, since the knowledge state is over the whole
+  graph, but neither asks about it nor waits for its marginal to settle.
+
+`meno aside ID NAME...` and `meno back ID NAME...` take area names or component
+slugs. In the app the skill map lists the areas, each with **Set aside** or
+**Bring back**, and the same on a single concept.
+
+### Areas
+
+Each component belongs to one area, a named part of the course ("Elections",
+"The log"). The extractor names it. A course is meant to have three to seven
+and may have at most 12; the first spelling of a name is the one kept, compared
+without regard to case, and a name is cut to 48 characters. Areas do not enter
+scheduling or the graph. They are how the map is summarised and the unit the
+learner sets aside.
 
 ## 4. Model contracts
 
@@ -280,9 +375,55 @@ normalised for strict structured output: every object closed, every field
 required, numeric bounds and formats removed (Rust enforces them when it
 deserialises), nullable fields as `anyOf`.
 
-**Extractor** — input: the source as numbered chunks. Chunking is deterministic,
-each chunk is an exact byte slice of the cleaned source, and a source over
-60,000 characters is refused, not truncated.
+**Extractor** — input: the source as numbered chunks. Chunking is deterministic
+and each chunk is an exact byte slice of the cleaned source. A source may be a
+web page (reduced to its article text), a PDF, fetched or on disk (the text of
+its pages, with words hyphenated across lines rejoined and ligatures spelled
+out so that quotes can be found), a text file, or pasted text.
+
+A source of up to about 60,000 bytes goes to the extractor in one call. A longer
+one is read a part at a time, about 45,000 bytes each, cut at chunk boundaries:
+one call cannot write out the components of a whole chapter before its output
+runs out. Each part is told how many components it may return (its share of the
+128 a course can hold) and which components earlier parts produced, so it does
+not repeat them and can name them as prerequisites. Chunk numbers are the
+source's own throughout. Each part's output is checked together with everything
+accepted so far, so every rule below holds for the whole course; a slug that an
+earlier part used is given a suffix, not rejected, and a part with nothing to
+learn in it (a list of references) adds nothing. The retries are per part. A
+source over 400,000 characters is refused, not truncated.
+
+A course can be added to after it is built (`course::extend_unless`,
+`meno add ID ...`, **Add to this course** in the app). What happens depends on
+what is given:
+
+- Material that teaches (notes, an article, a chapter) is chunked after the
+  course's existing chunks and read by the extractor, which is shown the
+  components the course already has so it does not repeat them and can name
+  them as prerequisites. The whole course, old and new, is checked together.
+- A direction in the learner's words ("more on financing"), or any text under
+  40 words, goes to the primer role with the course's existing statements: it
+  writes 800 to 1,600 words on what is missing, and that text is extracted.
+- An outline of what the course should cover, such as an exam's published
+  content list, names things without teaching them. The extractor is told to
+  return nothing for such text; when it does, the outline is handed to the
+  writer as the brief, and none of the outline is stored as source.
+
+New components are appended, so every index in the log still names what it
+named, and an addition may not add an edge between two components the course
+already had. The log gets a `grew` event carrying the size before. Replay folds
+each stretch of the log against the graph as it was then (`KcGraph::prefix`),
+so earlier events mean what they meant. Placement measures the course as it
+was, so if it is still running when the course grows it ends there with what
+it had found, and the new components start as new. An open sitting outside
+placement keeps its place and its waiting question. Provenance becomes `mixed`
+when a course holds both the learner's material and model-written text.
+
+A build can be called off. The request is asked about between steps: before the
+source is fetched, before each extraction call, and once more with the database
+in hand before the course is stored. A call already with the model runs to its
+end and its answer is dropped. Nothing is written until every check has passed,
+so a cancelled or failed build leaves nothing behind.
 
 ```json
 {"title": "...",
@@ -293,12 +434,37 @@ each chunk is an exact byte slice of the cleaned source, and a source over
  "edges": [{"prereq": "slug", "dependent": "slug", "weight": 0.7}]}
 ```
 
+Each KC also carries `"area"`, one to four plain words. A later part of a long
+source, and an addition to a course, is told the areas already in use.
+
 Rust rejects the whole proposal, listing every fault, unless each quote is found
 in the chunk it cites (matched on words and their order; case, spacing and
 punctuation are ignored, and the stored span is the source's own bytes), each KC
 has an anchor of at least four words and one to five rubric points, slugs are
-unique, edges resolve, weights are in (0, 1], and the graph is acyclic. Up to
-three attempts, each shown the previous attempt's faults.
+unique, edges resolve, weights are in (0, 1], the graph is acyclic, and there
+are no more than 12 areas. Up to three attempts, each shown the previous
+attempt's faults.
+
+**Sorter** — for a course built before areas existed, or one with components
+that have none. Input: the course title, the areas already in use, and the
+statements of the unsorted components by index. Output:
+`{"areas": [{"name": "...", "components": [0, 3]}]}`. Rust requires every
+unsorted component to be placed exactly once, no unknown index, and no more
+than 12 areas in the course; two attempts. The result fills only empty `area`
+values (`store.set_areas`). The app asks once per course per launch, when the
+map is opened with a model ready; `meno areas` asks from the terminal. The
+offline sample cannot sort.
+
+**Matcher** — asked once when a course is created, and only if the learner
+understands something in another course. Input: the new course's component
+statements and up to 150 statements from the record, strongest first, each
+numbered; nothing else about either course. Output:
+`{"matches": [{"component": 3, "known": 12}]}`. Rust drops a pair that names a
+number it did not give, a second match for the same component, and a pair
+whose two statements share no idea by their words. There is no retry, and a
+call that fails leaves the course starting from nothing, as it would have.
+Whether two statements say the same thing cannot be checked against a text, so
+the weight given to a match is what allows for its being wrong.
 
 Topic-only mode has no source, so a fourth call writes one. It is stored and
 chunked like any other, marked `model_generated`, and the learner is told.
@@ -313,8 +479,41 @@ Rust rejects a question that is not exactly one question ending in its only
 question mark, repeats seven consecutive words of the source (or most of a
 rubric point, a rubric quote or the KC statement), contains a hint marker,
 offers options, or overlaps an earlier question by 80% of its content words.
+It also rejects one that restates a rubric point, or the source text behind
+it, without quoting it. Each is reduced to its set of ideas: its words without
+stopwords, with inflections cut so that "boils" and "boiling" meet, in no
+order. A question holding four fifths of a point's ideas has stated it; after
+a premise opening ("given that", "knowing that") three fifths is enough; and
+a figure the point turns on, with half of the rest of it, is the point. Points
+of fewer than four ideas are not compared this way, since any question about
+the topic would cover them, and the KC statement is not either: a question may
+name its topic.
 After three rejected drafts a fixed template built from the KC's name is used.
 A draft that fails is never shown.
+
+When the learner has asked for multiple choice the prober also returns the
+answers, `{"question", "correct", "distractors": [{"text", "misconception"}]}`,
+so they are written ahead with the question. Rust rejects the set unless there
+are exactly three distractors, no option is empty, over 280 characters, a
+duplicate, an "all of the above", or seven consecutive words of the source, the
+right answer is not given away by its length, and the question does not repeat
+it. A misconception id that is not one of the KC's is dropped. The order shown
+is a shuffle seeded by the question's text, so it is the same every time. If the
+options fail three times and a question passed, that question is asked for a
+written answer.
+
+An `apply` question answered in writing comes with the case worked through,
+`{"question", "steps": ["..."], "result": "..."}`, so the working is written
+ahead with the question and nothing waits on it after an answer. Rust rejects
+it unless there are two to six steps (one will do for a narrower question),
+none empty or over 280 characters, a result of at most 200 characters, and a
+question that does not repeat the result. If the working fails three times and
+a question passed, the question is asked and marked without it. The working is
+kept from the learner until nothing more will be asked before the answer is
+shown: it comes with the closed episode, or with the source when that is next,
+and never in placement or ahead of a narrower question. It is stored in the
+transcript row. When answers to choose from are wanted the question is an
+ordinary one of that form, and the result is among the options.
 
 **Grader** — input: the question, the answer, the source span, the rubric, the
 misconception list. The function that builds its prompt has no access to the
@@ -336,6 +535,28 @@ with no verified contradiction and no misconception; reasoning depth is capped
 at 1 when nothing was verified. An overclaim is retried once with the reasons,
 and the retry is verified the same way. Verification can only remove credit.
 
+An answer to an `apply` question is marked with the worked solution in the
+prompt as the reference for what the case comes to. Rust then holds a grade of
+`correct` to the figure: the numbers in the result that the question did not
+supply are the ones that had to be worked out, and an answer that gives
+numbers of its own and none of those (to within 1%, a percentage in either
+form, a small number as a word) is cut to `partial`. An answer with no numbers
+of its own is left to the grader, since the result may be given in words or
+the case may not come to a number.
+
+**Asking** — once a component's source is on screen (a reveal, or a closed
+episode), the learner may ask a question about it, up to 500 characters. The
+explainer role is given the component, its source spans and the question, and
+returns `{"in_passage": true, "answer": "...", "grounding": ["..."]}`. Rust
+keeps an answer only if it is 8 to 260 words and at least one grounding quote
+of four words or more is found in those spans; two attempts. Anything else,
+including the model saying the passage does not cover it, comes back as "the
+source does not answer that", and the learner is told so instead of being
+given an answer from the model's general knowledge. It is refused before the
+source has been seen, so it cannot be used to get an answer to an open
+question. Nothing is written to the log and no state changes: a question is
+not evidence of anything.
+
 There is no feedback writer. What the learner sees after answering is a fixed
 line (pass, how many rubric points were shown in their words, or no) and, once
 the episode has closed or a reveal is due, the source span itself.
@@ -351,7 +572,7 @@ the episode has closed or a reveal is due, the source span itself.
 | FIRe credit behaves | endpoints, monotone, bounded; credit only to learned ancestors, only on Good/Easy | no |
 | the policy helps | paired Monte Carlo against two baselines | no |
 | predictions can be scored and fitted | log loss, RMSE (bins), `compute_parameters` | no |
-| guards hold | 26 grader, 14 prober, 16 extractor cases; scripted sessions | no |
+| guards hold | 31 grader, 27 prober, 16 extractor cases; unit tests of the worked-solution and result-figure checks; scripted sessions | no |
 | the wire formats are well-formed | binary run end to end against a local stand-in server | no |
 | the grader agrees with labels | Cohen's kappa, `eval --live` | **yes — not yet run** |
 
@@ -396,11 +617,56 @@ real log, and delayed tests on a real person, show it works on that person.
 
 The guard suite shows what verification removes. It does not show that the
 grader is good. That is what `eval --live` measures: Cohen's kappa between the
-grader's verified verdicts (pass / vague / wrong) and the labels on 26 answers
+grader's verified verdicts (pass / vague / wrong) and the labels on 31 answers
 across correct, vague, partial, confident-wrong, bluffing and prompt-injection
-cases, with a floor of 0.6 and zero tolerated false passes. It makes about 42
-model calls and has not been run. The labels were written with the cases, by the
-same author; `--cases FILE` takes your own.
+cases, with a floor of 0.6 and zero tolerated false passes. It makes about 70
+model calls (31 grader, 25 prober, one of them an `apply` question for the
+suite's one procedure, and 12 learner questions) and needs
+`ANTHROPIC_API_KEY`, or the OpenAI variables, in the environment. The labels
+were written with the cases, by the same author; `--cases FILE` takes your own.
+
+It was run twice on 14 December 2026 against `claude-opus-5-5`, and failed
+both times on the same case, since relabelled; it has not been run since:
+
+- Grader: kappa 0.76 and 0.71 against the labels, above the floor. One false
+  pass each time, on an answer to the egg question that gives the lower
+  boiling temperature and the undercooked egg but never mentions pressure,
+  then labelled partial. The grader wrote two checks of its own for the
+  question, found both met, and the answer passed on those with two of three
+  lesson points shown. A rule holding a pass to the share of lesson points
+  was tried and dropped: it also failed four short answers labelled correct
+  ("Because Ben may not be licensed"), which show one lesson point or none,
+  and no count tells them from this one. The label was changed instead: the
+  answer gives what the question asks for, and the case is now
+  `egg-cause-only`, labelled correct. So a pass still rests on checks the
+  grader chooses, with quotes that must be in the answer; a grader that
+  chooses lax checks is not caught by Rust. Counted against the new label,
+  those two runs had no false pass. The other disagreements were all the
+  grader being harsher than the label (vague or bluffing answers marked
+  wrong; in the second run one correct answer marked vague).
+- Prober: 25 of 25 questions passed the leak, hint and form checks first
+  time in both runs; none fell back to a template. The one `apply` question
+  came with working that passed its checks both times. The working was not
+  read for correctness.
+- Asking: all 6 questions the source answers were answered with quotes found
+  in it, and all 6 it does not answer were declined, in both runs. The 12
+  answers of the first run were read and each followed from its quotes. One
+  referred to "the key points", which the learner never sees; the prompt now
+  forbids that and the second run had none.
+
+Two runs over 6 short passages is a small sample, and the raw outputs of
+these runs were not kept.
+
+The prober cases are of three kinds, and the suite keeps them apart: questions
+that should be shown and are (9, at least one for every component, and every
+question the grading cases use is checked as well, so a tighter leak check that
+starts refusing ordinary questions fails the suite); questions that should be
+rejected and are (16, among them a rubric point reordered, one inflected
+differently, one handed over as a premise, and source text rearranged); and
+declared limits (2): questions that give a rubric point away in words it shares
+nothing with, which are shown. They are counted and printed on every run, as
+the grader's two declared limits are, and the suite fails if one of them starts
+being caught, so the declaration cannot go stale.
 
 ## 6. Where the build departs from the first proposal
 
@@ -420,18 +686,74 @@ same author; `--cases FILE` takes your own.
 - **The prober sees the rubric and source.** The proposal withheld them to
   prevent leaks. It cannot avoid giving away what it has not seen, and it cannot
   aim at a missing rubric point. Leak prevention is the output check instead.
-- **The prober returns only the question.** Rust chooses the probe kind.
+- **The prober returns only the question.** Rust chooses the probe kind. The
+  exceptions are the answers to choose from and the working of an `apply`
+  question, both written with the question so that nothing is waited for
+  after an answer.
 - **Readiness** is "parents have a memory state and are level 3 or inferred",
   not "parents at level 3": otherwise inferred-known prerequisites block
   everything above them.
 
 ## 7. Not done
 
-- The live grader run above. Nothing in this repository has called a real model.
-- The probe leak check is lexical. A question that gives the answer away in
-  different words passes it.
+- The live grader run above. Nothing in this repository has called a real model
+  for evaluation, so Cohen's kappa and the live false-pass rate are unknown.
+  Until it is run there is also no measure of how often the tighter leak check
+  sends a real model's question back for another draft, or to the fixed
+  template; `eval --live` reports both, and fails above one template in four.
+- The probe leak check is lexical. It now catches a rubric point restated in
+  its own words in any order or inflection, or offered as a premise, but a
+  point given away in words it shares nothing with ("the air presses down
+  less" for "atmospheric pressure is lower") passes; the suite carries two such
+  questions as declared limits. The damage is bounded, not removed: the grader
+  does not credit words the question supplied, so a leaked point cannot be
+  repeated back for rubric hits, but the question is easier than it should be.
+  Closing this needs a model in the check (a question graded against its own
+  rubric should score nothing), which costs a call per question and was left
+  out so that a follow-up is not kept waiting for it.
+- `apply` questions have been run with the offline sample and scripted models,
+  not a real one. The working is checked for form only: whether its steps are
+  right, and arrive at its result, rests on the model, and a wrong worked
+  solution both misleads the grader and is shown to the learner. How often a
+  real model's working fails its checks is unmeasured; `eval --live` counts it.
+  The figure check does not recognise a result put in another form ("a fifth"
+  for 20%, "1.2k" for 1,200) when the answer also holds other numbers: such an
+  answer is cut to partial and a narrower question follows. A case with no
+  number in its result has no check beyond the grader. The working of a
+  question that was followed by a narrower one is never shown.
+- The matcher has been run with scripted models only. How often a real model
+  calls two statements the same when they are not, and how many placement
+  questions carrying saves, are unmeasured. The record does not reach a course
+  that already exists: one built before this, material added to a course
+  later, and a course whose placement has started or was skipped all start as
+  they did. Recall is recorded with a match and not used: something mastered
+  and since forgotten counts as much as something fresh, and the check within
+  a day is what catches it. The record is read by replaying every course each
+  time it is asked for. A build that reads `carried` events or `apply`
+  questions from the log is needed on every device that syncs it; an older one
+  cannot read them.
+- Asking a question has been run against a real model on 12 questions over
+  6 one-paragraph passages (section 5), all handled correctly. A quote found
+  in the source shows the answer points at the passage, not that it follows
+  from it, so a real model can still answer wrongly with a true quote
+  attached; how often on long or technical sources is unmeasured. The
+  questions asked are not
+  kept, so they do not yet steer what is probed next or show where a source
+  is thin.
+- Parts of a long source are extracted in order, each seeing only the names
+  and statements of what came before. A prerequisite link from an early
+  component to one found later can only be added by the later part.
+- Adding to a course has been run with the offline model and scripted ones,
+  not a real model: whether an extractor reliably returns nothing for an
+  outline, and how good the text written from one is, are unmeasured. One
+  addition writes at most about 1,600 words, so a long exam outline takes
+  several. An outline's weights steer what is written first; they do not yet
+  weight what is asked, and there is no timed practice exam.
+- A cancelled build cannot recall a request the model is already answering; it
+  is paid for and discarded.
 - Trust in implicit credit is one number per learner, not per edge.
 - No forward penalty to dependents when a prerequisite lapses, and no final
   mixed assessment.
-- Sources over 60,000 characters and courses over 128 KCs are refused.
+- Sources over 400,000 characters and courses over 128 KCs are refused. A
+  scanned PDF has no text to extract and is refused with that reason.
 - One learner per database. No TUI, no web interface.

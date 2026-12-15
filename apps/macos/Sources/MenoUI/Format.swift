@@ -54,6 +54,7 @@ extension ProbeKind {
         case .edgeCase: "Edge case"
         case .devilsAdvocate: "Devil's advocate"
         case .connect: "Connect"
+        case .apply: "Apply"
         }
     }
 }
@@ -82,7 +83,7 @@ extension Rating {
 extension Verdict {
     var label: String {
         switch self {
-        case .pass: "Complete"
+        case .pass: "Correct"
         case .vague: "Partial"
         case .wrong: "Not right"
         case .gaveUp: "Skipped"
