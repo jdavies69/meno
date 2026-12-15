@@ -102,7 +102,7 @@ fn only_exact_keys_earn_credit() {
                 .contains("Original note\nBlanket thickness")
         );
         assert!(content.chunks[0].text.ends_with(a));
-        let (grade, raw) = roles::grade(&OfflineTutor, q, a, kc, &content.chunks, 1.0).unwrap();
+        let (grade, raw) = roles::grade(&OfflineTutor, q, a, kc, &content.chunks, 1.0, None).unwrap();
         assert_eq!(grade.score.hits, 1);
         assert_eq!(grade.hits, vec![0]);
         let mut forged = raw.clone();
@@ -116,7 +116,7 @@ fn only_exact_keys_earn_credit() {
         for other in others {
             assert!(
                 matches!(
-                    roles::grade(&OfflineTutor, q, other, kc, &content.chunks, 1.0),
+                    roles::grade(&OfflineTutor, q, other, kc, &content.chunks, 1.0, None),
                     Err(LlmError::Unscored(_))
                 ),
                 "{other}"
@@ -129,7 +129,8 @@ fn only_exact_keys_earn_credit() {
                 a,
                 kc,
                 &content.chunks,
-                1.0
+                1.0,
+                None
             )
             .is_err()
         );

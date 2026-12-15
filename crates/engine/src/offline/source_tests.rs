@@ -170,9 +170,9 @@ fn acceptance() {
         let mut reversed = ctx;
         reversed.prerequisites.reverse();
         assert_eq!(roles::probe(&tutor, &reversed).unwrap().question, q);
-        assert!(roles::grade(&tutor, "Different question?", yes, kc, &chunks, 0.7).is_err());
+        assert!(roles::grade(&tutor, "Different question?", yes, kc, &chunks, 0.7, None).is_err());
         let grade = |answer| {
-            roles::grade(&tutor, q, answer, kc, &chunks, 0.7)
+            roles::grade(&tutor, q, answer, kc, &chunks, 0.7, None)
                 .map(|(g, _)| g.evidence.verdict(&RatingCfg::default()))
                 .ok()
         };
@@ -180,7 +180,7 @@ fn acceptance() {
         assert_eq!(grade(near), None, "{q}: {near}");
         assert_eq!(grade(no), Some(Verdict::Wrong), "{q}: {no}");
         assert_ne!(grade(q), Some(Verdict::Pass));
-        let recheck = roles::regrade(&tutor, q, yes, kc, &chunks, 0.7, &[], Some(no)).unwrap();
+        let recheck = roles::regrade(&tutor, q, yes, kc, &chunks, 0.7, None, &[], Some(no)).unwrap();
         assert_eq!(recheck.0.evidence.verdict(&RatingCfg::default()), Verdict::Pass);
         println!(
             "LEDGER {}",

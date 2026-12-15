@@ -48,8 +48,17 @@ struct SavedVideo: Codable, Identifiable, Sendable {
     let revision: String
     let created: Date
     let model: String
+    /// Absent on older recordings that predate the Meno artwork and model check.
+    let dark: Bool?
     let lesson: VideoLesson
     let starts: [Double]
+    var narration: NarrationOptions? = nil
+
+    var isAstraRecording: Bool { model == HostedModel.astra.id && dark != nil }
+
+    func isCurrent(for revision: String) -> Bool {
+        self.revision == revision && isAstraRecording
+    }
 
     func sceneIndex(at seconds: Double) -> Int {
         starts.lastIndex { $0 <= seconds } ?? 0
@@ -101,10 +110,14 @@ struct VideoLibrary: Sendable {
             .sorted { $0.created > $1.created }
     }
 
-    func save(_ video: SavedVideo, from rendered: URL) throws {
+    func save(_ video: SavedVideo, from rendered: URL, replacing expectedID: UUID? = nil) throws {
+        guard video.isAstraRecording else { throw VideoError("Only GPT‑6.3 Astra lessons can be saved.") }
         try prepare()
         let file = index(video.kind)
         let previous = read(file)
+        if let expectedID, previous?.id != expectedID {
+            throw VideoError("The original video changed. Reopen Videos and try again.")
+        }
         let data = try JSONEncoder().encode(video)
         try FileManager.default.moveItem(at: rendered, to: movie(video.id))
         do { try data.write(to: file, options: .atomic) }

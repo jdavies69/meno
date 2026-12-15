@@ -80,6 +80,11 @@ struct StudyView: View {
             Text("Placement finds what you already know so Meno can skip it. No marks are shown and nothing here counts against you.")
                 .font(.ui(12.5))
                 .foregroundStyle(Palette.muted)
+            if let carried = model.active?.carried, carried > 0 {
+                Text("It is starting from \(carried) \(carried == 1 ? "concept" : "concepts") you already understand from your other courses, and still checks.")
+                    .font(.ui(12.5))
+                    .foregroundStyle(Palette.muted)
+            }
         case .tell(let tell):
             SessionRail(progress: tell.progress, active: true)
             TellHeader(tell: tell)
@@ -541,6 +546,30 @@ struct LabelRow: View {
     }
 }
 
+/// The case a question asked to be worked, step by step, once it has been answered.
+private struct WorkedSolution: View {
+    let worked: WorkedView
+
+    var body: some View {
+        LabelRow(title: "Worked solution").padding(.top, 3)
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(Array(worked.steps.enumerated()), id: \.offset) { index, step in
+                HStack(alignment: .firstTextBaseline, spacing: 9) {
+                    Text("\(index + 1)").font(.ui(13.5)).monospacedDigit().foregroundStyle(Palette.muted).frame(width: 17, alignment: .trailing)
+                    Text(step).font(.ui(13.5)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("Step \(index + 1). \(step)")
+            }
+            (Text("Result: ").fontWeight(.semibold) + Text(worked.result))
+                .font(.ui(13.5))
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+                .padding(.leading, 26)
+        }
+    }
+}
+
 private struct RubricRow: View {
     enum Mark {
         case hit, miss, neutral
@@ -644,6 +673,8 @@ private struct TellCard: View {
                     }
                 }
 
+                if let worked = model.worked { WorkedSolution(worked: worked) }
+
                 if let triggered = tell.triggered {
                     Callout(tone: Palette.warning, lead: "Misconception:", text: triggered.belief)
                 }
@@ -740,6 +771,8 @@ private struct Evaluation: View {
                         RubricRow(mark: check.hit ? .hit : .miss, text: check.point ?? "A point you have not shown yet. It stays hidden until you reach it or see the source.")
                     }
                 }
+
+                if let worked = model.worked { WorkedSolution(worked: worked) }
 
                 if let misconception = episode.misconception {
                     Callout(
@@ -890,6 +923,7 @@ private struct AnotherWay: View {
     let model: AppModel
     let concept: KcBrief
     private var kc: UInt32 { concept.id }
+    @State private var question = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -926,6 +960,54 @@ private struct AnotherWay: View {
             if let problem = model.explainProblem {
                 ProblemRow(model: model, problem: problem)
             }
+            HStack(spacing: 8) {
+                TextField("Ask a question about this…", text: $question)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.ui(13))
+                    .onSubmit(send)
+                    .accessibilityLabel("Ask a question about this source")
+                if model.asking { ProgressView().controlSize(.small) }
+                Button("Ask", action: send)
+                    .buttonStyle(SubtleButtonStyle())
+                    .disabled(model.asking || question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || question.count > 500)
+            }
+            if let asked = model.asked, asked.kc == kc {
+                VStack(alignment: .leading, spacing: 8) {
+                    switch asked.result {
+                    case .answered(let answer):
+                        LabelRow(title: asked.question, trailing: "AI-written, from the source above")
+                        Text(answer.text)
+                            .font(.ui(13.5))
+                            .lineSpacing(3.5)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                        ForEach(Array(answer.grounding.enumerated()), id: \.offset) { _, quote in
+                            (Text("Rests on: ").foregroundColor(Palette.muted) + Text("“\(quote)”").italic())
+                                .font(.system(size: 12.5, design: .serif))
+                                .foregroundStyle(Palette.muted)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    case .notInSource:
+                        LabelRow(title: asked.question)
+                        Text("The source above does not answer that, so Meno has not made up an answer. To learn more about it, use Add to this course.")
+                            .font(.ui(13.5))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Palette.secondary, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+            if let problem = model.askProblem {
+                ProblemRow(model: model, problem: problem)
+            }
+        }
+    }
+
+    private func send() {
+        let text = question
+        Task {
+            if await model.ask(kc, question: text) { question = "" }
         }
     }
 

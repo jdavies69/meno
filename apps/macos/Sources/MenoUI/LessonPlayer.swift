@@ -33,6 +33,7 @@ struct LessonPlayer: View {
     let video: SavedVideo
     let url: URL
     let autoplay: Bool
+    var editingNarration = false
 
     private enum Panel: String, CaseIterable {
         case transcript = "Transcript"
@@ -72,12 +73,13 @@ struct LessonPlayer: View {
                             started = true
                             player.play()
                         } label: {
-                            ZStack(alignment: .bottom) {
-                                LessonPoster(scene: scene)
+                            ZStack(alignment: .top) {
+                                LessonPoster(video: video, chapter: chapter)
                                 Label("Play lesson", systemImage: "play.fill")
-                                    .font(.ui(13, weight: .semibold)).foregroundStyle(.black)
-                                    .padding(.horizontal, 16).padding(.vertical, 8)
-                                    .background(.white, in: Capsule()).padding(.bottom, 12)
+                                    .font(.ui(13, weight: .medium)).foregroundStyle(.white)
+                                    .padding(.horizontal, 12).frame(height: 30)
+                                    .background(Palette.primary, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                    .padding(.top, 9)
                             }
                             .contentShape(Rectangle())
                         }
@@ -152,6 +154,9 @@ struct LessonPlayer: View {
         .onReceive(NotificationCenter.default.publisher(for: AVPlayerItem.didPlayToEndTimeNotification)) { event in
             if let item = event.object as? AVPlayerItem, item === player.currentItem { panel = .check }
         }
+        .onChange(of: editingNarration) { _, editing in
+            if editing { player.pause() }
+        }
         .onChange(of: panel) { _, selected in
             if selected != .transcript { player.pause() }
         }
@@ -185,7 +190,7 @@ struct LessonPlayer: View {
                 Button("Ask") { ask() }.buttonStyle(PrimaryButtonStyle()).disabled(!canAsk)
             }
             HStack {
-                Text("Uses your ChatGPT plan and this scene’s source.").font(.ui(12)).foregroundStyle(Palette.muted)
+                Text("Ask GPT‑6.3 Astra about this scene’s source using your ChatGPT plan.").font(.ui(12)).foregroundStyle(Palette.muted)
                 Spacer()
                 if trimmed.unicodeScalars.count > 400 {
                     Text("\(trimmed.unicodeScalars.count) / 500").font(.mono(12)).foregroundStyle(Palette.muted)
@@ -194,7 +199,7 @@ struct LessonPlayer: View {
             if let answer { Text(answer).lineSpacing(3).textSelection(.enabled) }
             if let error { Text(error).foregroundStyle(Palette.destructive).textSelection(.enabled) }
         } else {
-            Text("Connect your ChatGPT plan in Settings to ask a question. You can still use the transcript and self-check offline.")
+            Text("Connect a ChatGPT plan with GPT‑6.3 Astra in Settings to ask questions. The transcript and self-check work offline.")
         }
     }
 
@@ -235,14 +240,16 @@ struct LessonPlayer: View {
 /// Show the complete first diagram while a newly generated video waits for
 /// a click. No media decoding, duplicate poster files or extra model calls.
 struct LessonPoster: View {
-    let scene: VideoLesson.Scene
+    let video: SavedVideo
+    let chapter: Int
 
     var body: some View {
         Canvas { graphics, size in
             graphics.withCGContext { cg in
                 cg.translateBy(x: 0, y: size.height)
                 cg.scaleBy(x: 1, y: -1)
-                LessonArtwork.draw(in: cg, size: size, scene: scene, index: 0, count: 1, progress: 1)
+                LessonArtwork.draw(in: cg, size: size, scene: video.lesson.scenes[chapter],
+                                   index: chapter, count: video.lesson.scenes.count, progress: 1, dark: video.dark == true)
             }
         }
         .accessibilityHidden(true)

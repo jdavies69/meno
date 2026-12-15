@@ -20,9 +20,14 @@ struct VideoExplanationButton: View {
 }
 
 struct VideoSheet: View {
+    private struct NarrationTarget: Identifiable {
+        let id = UUID()
+        var video: SavedVideo?
+    }
     let model: AppModel
     let page: VideoPage
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
     @State private var saved: [SavedVideo] = []
     @State private var outdated: [SavedVideo] = []
     @State private var clearOutdated = false
@@ -33,10 +38,11 @@ struct VideoSheet: View {
     @State private var deleting: SavedVideo?
     @State private var replacing: SavedVideo?
     @State private var settingsOpen = false
+    @State private var narrationTarget: NarrationTarget?
 
     private var studio: VideoStudio { model.videos }
     private var course: CourseSummary { page.course }
-    private var connected: Bool { model.demo || model.settings.hasVideoAccount }
+    private var connected: Bool { model.settings.hasVideoAccount }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -50,6 +56,12 @@ struct VideoSheet: View {
                 Text(playing?.lesson.title ?? "Videos").font(.ui(16, weight: .semibold))
                     .lineLimit(1).truncationMode(.tail)
                 Spacer()
+                Button { narrationTarget = NarrationTarget(video: playing) } label: {
+                    Label("Narration", systemImage: "waveform")
+                }
+                .buttonStyle(SubtleButtonStyle()).fixedSize()
+                .disabled(studio.job != nil)
+                .help(playing == nil ? "Choose a voice and pace for new videos" : "Change this video’s narration")
                 if let video = playing {
                     Button { export(video) } label: { Label("Save a copy", systemImage: "square.and.arrow.down") }
                         .buttonStyle(SubtleButtonStyle()).fixedSize()
@@ -67,7 +79,8 @@ struct VideoSheet: View {
                 }.padding(12)
             }
             if let video = playing, let library = studio.library(course.id) {
-                LessonPlayer(model: model, course: course, video: video, url: library.movie(video.id), autoplay: autoplay)
+                LessonPlayer(model: model, course: course, video: video, url: library.movie(video.id),
+                             autoplay: autoplay, editingNarration: narrationTarget != nil)
                     .id(video.id)
             } else if loading {
                 ProgressView("Finding saved videos…").frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -80,6 +93,17 @@ struct VideoSheet: View {
         .font(.ui(14))
         .preferredColorScheme(model.settings.appearance.scheme)
         .sheet(isPresented: $settingsOpen) { SettingsView(model: model) }
+        .sheet(item: $narrationTarget) { target in
+            NarrationSheet(options: target.video?.narration ?? model.settings.narration, video: target.video) { options in
+                if let video = target.video {
+                    playing = nil
+                    problem = nil
+                    studio.updateNarration(video, page: page, narration: options)
+                } else {
+                    model.settings.narration = options
+                }
+            }
+        }
         .task(id: studio.finished?.video.id) {
             do {
                 let videos = try await studio.saved(course.id)
@@ -111,8 +135,7 @@ struct VideoSheet: View {
         .confirmationDialog("Make a new version?", isPresented: present($replacing), titleVisibility: .visible, presenting: replacing) { replacing in
             Button("Replace video") { create(replacing.kind) }
         } message: { _ in
-            Text(model.demo ? "The new sample will replace this copy when it’s ready." :
-                "Meno will use your ChatGPT plan to make a fresh lesson. This copy stays available until the new one is ready.")
+            Text("Meno will use GPT‑6.3 Astra on your ChatGPT plan. This copy stays available until the new one is ready.")
         }
         .confirmationDialog("Remove older videos from this Mac?", isPresented: $clearOutdated, titleVisibility: .visible) {
             Button("Remove older videos", role: .destructive) {
@@ -123,7 +146,7 @@ struct VideoSheet: View {
                     }
                 } catch { problem = describe(error) }
             }
-        } message: { Text("These videos are from an earlier version of the course or study plan.") }
+        } message: { Text("These videos use older course material, a previous study plan or an earlier video format.") }
     }
 
     private func present(_ item: Binding<SavedVideo?>) -> Binding<Bool> {
@@ -196,7 +219,7 @@ struct VideoSheet: View {
                 }
                 connection
                 if !outdated.isEmpty && page.focus == nil {
-                    Button("Remove videos from earlier course versions (\(outdated.count))…") { clearOutdated = true }
+                    Button("Remove older videos (\(outdated.count))…") { clearOutdated = true }
                         .disabled(studio.job != nil).buttonStyle(.link).font(.ui(12))
                 }
             }
@@ -216,8 +239,8 @@ struct VideoSheet: View {
     private func row(_ kind: VideoKind, title: String, detail: String, symbol: String) -> some View {
         let existing = saved.first { $0.kind == kind }
         return HStack(spacing: 14) {
-            if let first = existing?.lesson.scenes.first {
-                LessonPoster(scene: first).frame(width: 96, height: 54).clipShape(RoundedRectangle(cornerRadius: 5))
+            if let existing {
+                LessonPoster(video: existing, chapter: 0).frame(width: 96, height: 54).clipShape(RoundedRectangle(cornerRadius: 5))
             } else {
                 Image(systemName: symbol).font(.system(size: 20, weight: .medium)).foregroundStyle(Palette.primary)
                     .frame(width: 28)
@@ -225,7 +248,7 @@ struct VideoSheet: View {
             VStack(alignment: .leading, spacing: 5) {
                 Text(title).font(.ui(14.5, weight: .semibold)).lineLimit(2)
                 if let existing {
-                    Text("\(existing.model) · \(existing.created.formatted(date: .abbreviated, time: .shortened)) · \(existing.starts.count) scenes")
+                    Text("\(HostedModel.astra.title) · \(existing.created.formatted(date: .abbreviated, time: .shortened)) · \(existing.starts.count) scenes")
                         .font(.ui(12)).foregroundStyle(Palette.muted)
                 } else {
                     Text(detail).font(.ui(12.5)).lineSpacing(2).foregroundStyle(Palette.muted)
@@ -237,6 +260,8 @@ struct VideoSheet: View {
                 Button { autoplay = true; playing = existing } label: { Label("Play", systemImage: "play.fill") }
                     .buttonStyle(PrimaryButtonStyle()).fixedSize()
                 Menu {
+                    Button("Change narration…") { narrationTarget = NarrationTarget(video: existing) }
+                        .disabled(studio.job != nil)
                     Button("Make a new version…") { replacing = existing }.disabled(!connected || studio.job != nil)
                     Button("Save a copy…") { export(existing) }
                     Divider()
@@ -245,7 +270,7 @@ struct VideoSheet: View {
                     .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
                     .accessibilityLabel("More for \(title)")
             } else {
-                Button(model.demo ? "Make sample" : "Create video") { create(kind) }
+                Button("Create video") { create(kind) }
                     .buttonStyle(PrimaryButtonStyle()).fixedSize()
                     .disabled(!connected || studio.job != nil)
                     .accessibilityLabel("Create video for \(title)")
@@ -257,15 +282,15 @@ struct VideoSheet: View {
     @ViewBuilder private var connection: some View {
         VStack(alignment: .leading, spacing: 7) {
             if model.demo {
-                Text("This sample uses your Mac’s voice and works offline. Demo videos are removed when you quit.")
+                Text("Videos require GPT‑6.3 Astra on your ChatGPT plan. Open Meno outside the offline demo to connect.")
             } else if connected {
                 HStack {
-                    Text("Using ChatGPT plan").fontWeight(.medium)
+                    Text("GPT‑6.3 Astra · ChatGPT plan").fontWeight(.medium)
                     Link("Manage usage", destination: URL(string: "https://chatgpt.com/settings/usage")!)
                 }
-                Text("Creating a lesson sends selected course passages and study cues to ChatGPT. Meno uses GPT‑6.3 Astra when available, otherwise a supported model on your plan. Narration and replay run on this Mac.")
+                Text("Meno sends selected passages and study cues only to GPT‑6.3 Astra. Your Mac narrates the lesson and saves it in Meno’s current appearance.")
             } else {
-                Text("Connect your ChatGPT plan to make new lessons. Saved videos play offline.")
+                Text("Connect a ChatGPT plan with GPT‑6.3 Astra to create videos. Saved videos play offline.")
                 Button("Open Settings") { settingsOpen = true }.buttonStyle(SecondaryButtonStyle())
             }
         }
@@ -275,7 +300,7 @@ struct VideoSheet: View {
 
     private func create(_ kind: VideoKind) {
         problem = nil
-        studio.create(kind, page: page, settings: model.settings)
+        studio.create(kind, page: page, settings: model.settings, dark: colorScheme == .dark)
     }
 
     private func export(_ video: SavedVideo) {

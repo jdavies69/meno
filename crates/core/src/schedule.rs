@@ -18,7 +18,11 @@ pub enum Action {
 }
 
 /// Rotate question types so the same KC is never asked the same way twice running.
-fn pick_kind(st: &KcState, has_parents: bool) -> ProbeKind {
+///
+/// A procedure is also asked to be carried out. That comes second in its
+/// rotation, so the first question on it, and any placement asks, is one
+/// that can be answered without working a case through.
+fn pick_kind(st: &KcState, has_parents: bool, procedure: bool) -> ProbeKind {
     if st.level >= 4 && !st.edge_pass {
         return if st.episodes.is_multiple_of(2) { ProbeKind::EdgeCase } else { ProbeKind::DevilsAdvocate };
     }
@@ -26,7 +30,11 @@ fn pick_kind(st: &KcState, has_parents: bool) -> ProbeKind {
         return ProbeKind::ExplainWhy;
     }
     let kinds: &[ProbeKind] = if has_parents { &ProbeKind::ALL } else { &ProbeKind::ALL[..4] };
-    kinds[st.episodes as usize % kinds.len()]
+    match st.episodes as usize % (kinds.len() + usize::from(procedure)) {
+        1 if procedure => ProbeKind::Apply,
+        i if procedure && i > 1 => kinds[i - 1],
+        i => kinds[i],
+    }
 }
 
 fn rotate(kind: ProbeKind) -> ProbeKind {
@@ -124,7 +132,7 @@ impl Engine {
     /// The first question of a new episode on `kc`.
     fn open(&self, state: &State, kc: Kc, purpose: Purpose) -> Action {
         // A question that connects to a prerequisite needs one that is being taught.
-        Action::Probe { kc, probe: pick_kind(&state.kcs[kc], !self.planned_parents(state, kc).is_empty()), depth: 0, purpose }
+        Action::Probe { kc, probe: pick_kind(&state.kcs[kc], !self.planned_parents(state, kc).is_empty(), self.procedures.contains(&kc)), depth: 0, purpose }
     }
 
     /// First exposure: from the source if placement found the learner does
@@ -166,5 +174,23 @@ impl Engine {
     /// Every KC in the plan is at the target level.
     pub fn mastered(&self, state: &State) -> bool {
         state.kcs.iter().all(|st| st.aside || st.level >= self.cfg.mastery_level)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ProbeKind::*;
+
+    #[test]
+    fn only_a_procedure_is_asked_to_apply_and_never_first() {
+        let at = |episodes: u32, parents: bool, procedure: bool| pick_kind(&KcState { episodes, ..KcState::default() }, parents, procedure);
+        assert!((0..24).all(|n| at(n, false, false) != Apply && at(n, true, false) != Apply));
+        assert_eq!((0..6).map(|n| at(n, false, true)).collect::<Vec<_>>(), [Predict, Apply, ExplainWhy, DebugFlaw, EdgeCase, Predict]);
+        // With a prerequisite to connect to, the rest of the rotation follows as it did.
+        assert_eq!((0..8).map(|n| at(n, true, true)).collect::<Vec<_>>(), [Predict, Apply, ExplainWhy, DebugFlaw, EdgeCase, Connect, DevilsAdvocate, Predict]);
+        // The gates for the top level still come first.
+        let st = KcState { level: 4, episodes: 1, ..KcState::default() };
+        assert_eq!(pick_kind(&st, false, true), DevilsAdvocate);
     }
 }

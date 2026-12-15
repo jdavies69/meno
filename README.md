@@ -44,16 +44,22 @@ macOS ties a saved API key to the exact build that stored it, so after you rebui
 
 Choose **Videos** in the top bar or on a course in **Courses**. Create an overview of the main ideas or a personalized review. Reviews prioritize up to four concepts using your mistakes, recall and practice history. In **Skill map** or beside a source during study, choose **Watch explanation** for a single concept. You can close the sheet and keep studying while Meno makes a video.
 
-Creating a lesson and asking questions use the ChatGPT plan connected in Settings. Meno prefers GPT-6.3 Astra when your account offers it, then your study model or another supported model in the same account’s catalog. This leaves your study settings alone and never falls back to API billing. Requests count toward your [ChatGPT usage](https://chatgpt.com/settings/usage). Cancelling stops local work and discards the result of a request already sent.
+Video lessons and follow-up questions require **GPT-6.3 Astra** on the ChatGPT plan selected in Settings. Meno checks access before sending course material and discards responses that do not confirm GPT-6.3 Astra. It never switches models or uses API keys for videos. Your regular study settings stay the same. Requests count toward your [ChatGPT usage](https://chatgpt.com/settings/usage). Cancelling stops local work and discards the result of a request already sent.
 
 Meno sends selected course passages, relevant concept descriptions and study cues such as a misconception. It leaves your original answers out of the video request. **Ask** pauses playback and sends your question with the current scene’s source. Use **Source** to check what the lesson says. Generated explanations can make mistakes. **Self-check** lets you try a new question and compare your answer privately. Watching and self-checks never affect grades or scheduling.
 
-Your Mac animates the diagrams and narrates them with an installed system voice. Videos, transcripts, passages and self-checks are saved under `~/Library/Application Support/Meno/Videos` on this Mac, outside iCloud history. Replay works offline. **Save a copy** exports a narrated 720p MP4. The interactive controls stay in Meno. Use the video’s **…** menu to make a fresh version as your progress changes or delete the saved one. After changing the material, study plan or goal, you can remove older videos from the course’s Videos sheet. Deleting a course removes its local videos.
+GPT-6.3 Astra writes the narration, plans each diagram and creates the self-check. Your Mac animates the diagrams in Meno’s typography and colors and reads the script with an installed system voice. The video and its thumbnail keep the light or dark appearance you used when creating it.
 
-The offline demo includes scripted videos for all six Raft concepts. To render and check a sample from the built app, run the command below with a new output path. Adding `--with-chatgpt` explicitly uses the selected ChatGPT plan for the built-in example. Both modes use a temporary course.
+Choose **Settings → Video narration** or **Videos → Narration** to preview a voice and set the pace for new lessons. Automatic chooses a matching Apple voice for each lesson, preferring Premium and Enhanced voices. A named voice applies to lessons in that language. To add voices, choose **More voices…** and use the information button beside **System voice** in **Accessibility → Read & Speak**. Return to Meno after the download finishes.
+
+For an existing video, open its **…** menu and choose **Change narration…**. Preview the opening lines and select **Update narration** to replace that recording. Meno keeps the Astra script, appearance and study history, adjusts the chapter times to the new audio and makes no further model request. You can cancel while Meno works. The current recording stays available until the new one is ready.
+
+Videos, transcripts, passages and self-checks are saved under `~/Library/Application Support/Meno/Videos` on this Mac, outside iCloud history. Replay works offline. **Save a copy** exports a narrated 720p MP4. The interactive controls stay in Meno. Use the video’s **…** menu to make a fresh version as your progress changes or delete the saved one. After changing the material, study plan or goal, you can remove older videos from the course’s Videos sheet. Deleting a course removes its local videos.
+
+The offline demo cannot generate videos. To test the built app with GPT-6.3 Astra on your selected ChatGPT plan, run the command below with a new output path. It uses the built-in Raft example in a temporary course and checks the saved video and audio tracks.
 
 ```sh
-apps/macos/build/Meno.app/Contents/MacOS/Meno --video-sample "$HOME/Downloads/Meno-Raft.mp4"
+apps/macos/build/Meno.app/Contents/MacOS/Meno --video-sample "$HOME/Downloads/Meno-Raft-Astra.mp4" --with-chatgpt
 ```
 
 ### Study goals and iPad
@@ -80,7 +86,7 @@ You can give `meno start` a public article URL, a link to a PDF, or a local text
 
 A source can be up to 400,000 characters, which is roughly 130 pages. Long sources are read in parts, so a study guide or a textbook chapter takes longer to build than an article. Split anything larger into one course per chapter. A scanned PDF has no text to read, so convert it to text first.
 
-Your first session starts with a short check of what you know. Type `:skip` during that check to start from the material. Use `:q` to stop and `meno study` to pick up again. `meno status` shows your skill map, and `meno courses` lists saved courses and their IDs. To study a particular course, run `meno study --course ID`.
+Your first session starts with a short check of what you know. Type `:skip` during that check to start from the material. Use `:q` to stop and `meno study` to pick up again. `meno status` shows your skill map, and `meno courses` lists saved courses and their IDs. To study a particular course, run `meno study --course ID`. When the source for a concept is shown, you can type a question about it; it is answered from that source or not at all. `meno known` lists what you understand across all your courses; a new course is matched against it, so its first check starts from what you already know.
 
 `meno add ID "more on financing"` adds to a course; it takes a URL, a file, or a few words on what else to cover. `meno areas` lists the parts of a course, `meno aside ID "Elections"` sets one aside (a concept's name works too), and `meno back ID "Elections"` returns it. To tidy up, rename a course with `meno rename ID "New name"`, hide it with `meno archive ID`, and bring it back with `meno restore ID`. `meno courses --archived` lists what you have put away. `meno delete ID --yes` removes a course and its study history for good.
 

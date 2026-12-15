@@ -6,7 +6,8 @@ use meno_core::{Engine, Kc, ProbeKind, Purpose, State, Ts};
 use meno_engine::controller::{Closed, Controller, Cx, SHORT_WAIT_MS, Step, StudyError};
 use meno_engine::llm::Llm;
 use meno_engine::store::{Course, Store};
-use meno_engine::{Res, guards, human};
+use meno_engine::guards::Worked;
+use meno_engine::{Res, guards, human, roles};
 use std::io::{BufRead, Write};
 
 pub struct Session<'a> {
@@ -34,6 +35,17 @@ enum Reply {
     Quit,
 }
 
+/// The case a question set, worked through, once it may be shown.
+fn show_worked(worked: Option<&Worked>, out: &mut dyn Write) -> Res<()> {
+    let Some(worked) = worked else { return Ok(()) };
+    writeln!(out, "\nWorked through:")?;
+    for (i, step) in worked.steps.iter().enumerate() {
+        writeln!(out, "  {}. {step}", i + 1)?;
+    }
+    writeln!(out, "  Result: {}", worked.result)?;
+    Ok(())
+}
+
 fn kind_label(kind: ProbeKind) -> &'static str {
     match kind {
         ProbeKind::Predict => "predict",
@@ -42,6 +54,7 @@ fn kind_label(kind: ProbeKind) -> &'static str {
         ProbeKind::EdgeCase => "edge case",
         ProbeKind::DevilsAdvocate => "devil's advocate",
         ProbeKind::Connect => "connect",
+        ProbeKind::Apply => "apply",
     }
 }
 
@@ -224,11 +237,33 @@ impl<'a> Session<'a> {
                     if let Some(c) = &abandoned {
                         self.after_close(c, out)?;
                     }
-                    write!(out, "Press enter when you have read it (:q to stop). ")?;
-                    out.flush()?;
-                    let mut line = String::new();
-                    if input.read_line(&mut line)? == 0 || matches!(line.trim(), ":q" | ":quit") {
-                        return Ok(());
+                    // The source is on the page, so a question about it gives nothing away.
+                    loop {
+                        write!(out, "Press enter when you have read it, or type a question about it (:q to stop). ")?;
+                        out.flush()?;
+                        let mut line = String::new();
+                        if input.read_line(&mut line)? == 0 || matches!(line.trim(), ":q" | ":quit") {
+                            return Ok(());
+                        }
+                        let question = line.trim();
+                        if question.is_empty() {
+                            break;
+                        }
+                        if question.chars().count() > roles::MAX_ASKED_CHARS {
+                            writeln!(out, "Ask a question of up to {} characters.", roles::MAX_ASKED_CHARS)?;
+                            continue;
+                        }
+                        match roles::ask(self.llm, &self.course.content.kcs[kc], &self.course.content.chunks, question) {
+                            Ok(roles::Asked::Answered(a)) => {
+                                writeln!(out, "\n{}", a.text)?;
+                                for quote in &a.grounding {
+                                    writeln!(out, "  Rests on: \"{quote}\"")?;
+                                }
+                                writeln!(out)?;
+                            }
+                            Ok(roles::Asked::NotInSource) => writeln!(out, "\nThe source above does not answer that, and nothing is made up to fill the gap.\n")?,
+                            Err(e) => writeln!(out, "\nCould not answer that: {e}\n")?,
+                        }
                     }
                 }
                 Step::Probe(asked) => {
@@ -257,6 +292,7 @@ impl<'a> Session<'a> {
 
                     let Some(answer) = answer else {
                         let gave = self.ctl.give_up(cx!(self), latency_ms)?;
+                        show_worked(gave.worked.as_ref(), out)?;
                         if let Some(c) = &gave.closed {
                             self.after_close(c, out)?;
                         }
@@ -283,6 +319,7 @@ impl<'a> Session<'a> {
                     } else {
                         writeln!(out, "Noted.")?;
                     }
+                    show_worked(graded.worked.as_ref(), out)?;
                     if let Some(c) = &graded.closed {
                         self.after_close(c, out)?;
                     }

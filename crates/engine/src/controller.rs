@@ -4,13 +4,13 @@
 //! caller asks for the next step, shows it, and reports what the learner did.
 
 use crate::Res;
-use crate::guards::{self, Choices, QuestionScore};
+use crate::guards::{self, Choices, QuestionScore, Worked};
 use crate::llm::{Llm, LlmError};
 use crate::roles::{self, ProbeCtx};
 use crate::store::{Course, Store};
 use meno_core::evidence::Verdict;
 use meno_core::memory::Mem;
-use meno_core::state::Mode;
+use meno_core::state::{Awaiting, Mode};
 use meno_core::{Action, Attempt, Correctness, Engine, Event, EventKind, Evidence, Kc, KcGraph, ProbeKind, Purpose, ReviewRecord, State, Ts};
 use std::sync::Arc;
 
@@ -19,7 +19,8 @@ pub const SHORT_WAIT_MS: i64 = 10 * 60_000;
 
 pub fn engine_for(course: &Course) -> Res<Engine> {
     let graph = KcGraph::new(course.content.kcs.len(), &course.content.edges).map_err(|e| format!("stored course graph is invalid: {e}"))?;
-    Ok(Engine::new(graph, course.cfg.clone()))
+    let procedures = course.content.kcs.iter().enumerate().filter(|(_, kc)| kc.kind == "procedure").map(|(i, _)| i);
+    Ok(Engine::new(graph, course.cfg.clone()).with_procedures(procedures))
 }
 
 /// Rebuild learner state from the log.
@@ -133,6 +134,8 @@ pub struct Attempted {
     pub closed: Option<Closed>,
     /// This answer settled placement.
     pub placement_finished: bool,
+    /// The case worked through, now that it can be shown. See [`Conceded::worked`].
+    pub worked: Option<Worked>,
 }
 
 /// The learner said they do not know.
@@ -142,6 +145,11 @@ pub struct Conceded {
     pub placement: bool,
     pub closed: Option<Closed>,
     pub placement_finished: bool,
+    /// The case the question set, worked through. Present once nothing more
+    /// will be asked before the learner is shown the answer: the episode has
+    /// closed, or the source comes next. Never in placement, and not while a
+    /// narrower question is still to come.
+    pub worked: Option<Worked>,
 }
 
 /// Everything the prober is told about one question. It owns what it needs,
@@ -224,6 +232,9 @@ struct Presentation {
     purpose: Purpose,
     fallback: bool,
     choices: Option<Choices>,
+    /// Absent on questions saved before any came with a worked case.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    worked: Option<Worked>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -235,6 +246,8 @@ struct Pending {
     placement: bool,
     /// The answers offered with it, if any were.
     choices: Option<Choices>,
+    /// The case worked through, if the question came with one.
+    worked: Option<Worked>,
 }
 
 /// A written answer in the latest episode that was marked short of a pass:
@@ -248,6 +261,7 @@ struct Disputable {
     seq: i64,
     question: String,
     answer: String,
+    worked: Option<Worked>,
     /// What the first marking did not find in it.
     missing: Vec<String>,
     /// The first marking as it was written to the transcript.
@@ -525,7 +539,7 @@ impl Controller {
                 };
                 let placement = self.state.mode == Mode::Placement;
                 let presentation = Presentation {
-                    pending_version: 1, purpose, fallback: asked.fallback, choices: asked.choices.clone(),
+                    pending_version: 1, purpose, fallback: asked.fallback, choices: asked.choices.clone(), worked: asked.worked.clone(),
                 };
                 let raw = serde_json::to_string(&presentation).map_err(|e| StudyError::Other(e.into()))?;
                 let course = cx.course.id;
@@ -537,7 +551,7 @@ impl Controller {
                 self.summary.questions += 1;
                 let after_reveal = self.state.episode.as_ref().is_some_and(|ep| ep.told);
                 let options = asked.choices.as_ref().map(|c| c.options.clone()).unwrap_or_default();
-                self.pending = Some(Pending { kc, seq, question: asked.question.clone(), placement, choices: asked.choices });
+                self.pending = Some(Pending { kc, seq, question: asked.question.clone(), placement, choices: asked.choices, worked: asked.worked });
                 Ok(Step::Probe(Asked { kc, probe, depth, purpose, question: asked.question, options, fallback: asked.fallback, placement, after_reveal, abandoned }))
             }
         }
@@ -563,7 +577,7 @@ impl Controller {
                 return Err("Invalid saved question. No answer has been recorded.".into());
             }
             let options = saved.choices.as_ref().map(|c| c.options.clone()).unwrap_or_default();
-            self.pending = Some(Pending { kc: ep.kc, seq, question: question.clone(), placement: ep.placement, choices: saved.choices });
+            self.pending = Some(Pending { kc: ep.kc, seq, question: question.clone(), placement: ep.placement, choices: saved.choices, worked: saved.worked });
             return Ok(Step::Probe(Asked {
                 kc: ep.kc, probe: ep.probe, depth: ep.depth, purpose: saved.purpose, question, options,
                 fallback: saved.fallback, placement: ep.placement, after_reveal: ep.told, abandoned: None,
@@ -590,9 +604,12 @@ impl Controller {
         let p = self.pending.clone().ok_or("no question is waiting for an answer")?;
         let content = &cx.course.content.kcs[p.kc];
         let pass = self.engine.cfg.rating.pass_completeness;
-        let (graded, raw) = roles::grade(cx.llm, &p.question, answer, content, &cx.course.content.chunks, pass).map_err(StudyError::Model)?;
+        let (graded, raw) = roles::grade(cx.llm, &p.question, answer, content, &cx.course.content.chunks, pass, p.worked.as_ref()).map_err(StudyError::Model)?;
         let verdict = graded.evidence.verdict(&self.engine.cfg.rating);
-        let log = serde_json::json!({ "evidence": graded.evidence, "hits": graded.hits, "score": graded.score, "missing": graded.missing, "struck": graded.notes, "grader": raw });
+        let mut log = serde_json::json!({ "evidence": graded.evidence, "hits": graded.hits, "score": graded.score, "missing": graded.missing, "struck": graded.notes, "grader": raw });
+        if let Some(worked) = &p.worked {
+            log["worked"] = serde_json::json!(worked);
+        }
         let marked = Marked { answer, log: log.to_string(), evidence: graded.evidence, hits: graded.hits, score: graded.score, answer_chars: answer.chars().count() as u32, options: 0 };
         let index = self.state.episode.as_ref().map_or(0, |ep| ep.attempts.len());
         let attempted = self.attempted(cx, &p, marked, verdict, confidence, latency_ms)?;
@@ -601,7 +618,7 @@ impl Controller {
         // course, so it is the one a second marking is for.
         if !p.placement && verdict != Verdict::Pass && self.disputable.is_none() {
             let confidence = confidence.filter(|c| (1..=5).contains(c));
-            self.disputable = Some(Disputable { kc: p.kc, index, seq: p.seq, question: p.question.clone(), answer: answer.to_string(), missing: graded.missing.clone(), log, latency_ms, confidence });
+            self.disputable = Some(Disputable { kc: p.kc, index, seq: p.seq, question: p.question.clone(), answer: answer.to_string(), worked: p.worked.clone(), missing: graded.missing.clone(), log, latency_ms, confidence });
         }
         self.last_missing = Some((p.kc, graded.missing));
         Ok(attempted)
@@ -637,6 +654,7 @@ impl Controller {
         self.last_missing = None;
         self.pending = None;
         Ok(Attempted {
+            worked: self.showable(p, closed.is_some()),
             kc: p.kc,
             verdict,
             hits: marked.hits,
@@ -646,6 +664,12 @@ impl Controller {
             closed,
             placement_finished: self.placement_just_ended(p.placement),
         })
+    }
+
+    /// The working for `p`, if the learner may see it now.
+    fn showable(&self, p: &Pending, closed: bool) -> Option<Worked> {
+        let told_next = self.state.episode.as_ref().is_some_and(|ep| ep.kc == p.kc && ep.awaiting == Awaiting::Tell);
+        p.worked.clone().filter(|_| !p.placement && (closed || told_next))
     }
 
     /// An answer in the latest episode was marked short of a pass, and can be
@@ -675,7 +699,7 @@ impl Controller {
         };
         let content = &cx.course.content.kcs[d.kc];
         let pass = self.engine.cfg.rating.pass_completeness;
-        let (graded, raw) = roles::regrade(cx.llm, &d.question, &d.answer, content, &cx.course.content.chunks, pass, &d.missing, reason).map_err(StudyError::Model)?;
+        let (graded, raw) = roles::regrade(cx.llm, &d.question, &d.answer, content, &cx.course.content.chunks, pass, d.worked.as_ref(), &d.missing, reason).map_err(StudyError::Model)?;
         let verdict = graded.evidence.verdict(&self.engine.cfg.rating);
         let changed = verdict == Verdict::Pass;
         let mut log = d.log.clone();
@@ -728,6 +752,7 @@ impl Controller {
             placement: false,
             closed: Some(Closed { record, level_before, credited }),
             placement_finished: false,
+            worked: d.worked,
         }))
     }
 
@@ -744,7 +769,7 @@ impl Controller {
         };
         let closed = self.record_answer(cx, kind, &p, "", "gave_up")?;
         self.pending = None;
-        Ok(Conceded { kc: p.kc, placement: p.placement, closed, placement_finished: self.placement_just_ended(p.placement) })
+        Ok(Conceded { kc: p.kc, placement: p.placement, worked: self.showable(&p, closed.is_some()), closed, placement_finished: self.placement_just_ended(p.placement) })
     }
 
     /// End placement early. Everything is then treated as new.
@@ -829,7 +854,7 @@ mod tests {
     impl Ahead for Written {
         fn take(&self, plan: &ProbePlan) -> Option<roles::Probe> {
             let i = self.0.iter().position(|p| p.same_question(plan))?;
-            Some(roles::Probe { question: format!("Written ahead, number {i}?"), choices: None, fallback: false, rejected: Vec::new() })
+            Some(roles::Probe { question: format!("Written ahead, number {i}?"), choices: None, worked: None, fallback: false, rejected: Vec::new() })
         }
     }
 
@@ -863,6 +888,100 @@ mod tests {
         let (_, replayed, records) = replay(&rig.store, &rig.course).unwrap();
         assert_eq!(replayed, ctl.state);
         assert_eq!(records.len(), 1);
+    }
+
+    /// Study the sample, answering everything in full, until a procedure is
+    /// asked to be carried out. That question is left waiting.
+    fn until_apply(rig: &mut Rig, ctl: &mut Controller) -> Asked {
+        for _ in 0..80 {
+            rig.clock += 86_400_000;
+            match rig.with(|cx| ctl.next(cx)).unwrap() {
+                Step::Probe(q) if q.probe == ProbeKind::Apply => return q,
+                Step::Probe(q) => {
+                    let full = rig.course.content.kcs[q.kc].rubric.iter().map(|r| r.point.as_str()).collect::<Vec<_>>().join(" ");
+                    rig.with(|cx| ctl.answer(cx, &full, None, 30_000)).unwrap();
+                }
+                _ => {}
+            }
+        }
+        panic!("no procedure was asked to be carried out");
+    }
+
+    #[test]
+    fn a_procedure_is_carried_out_on_a_case_and_the_working_is_shown_once_it_cannot_help() {
+        let mut rig = Rig::new(false);
+        let mut ctl = Controller::open(&rig.store, &rig.course).unwrap();
+        let q = until_apply(&mut rig, &mut ctl);
+        let kc = rig.course.content.kcs[q.kc].clone();
+        // Only a procedure, never its first question, and the sample's own case passed the checks.
+        assert_eq!((kc.kind.as_str(), q.depth, q.fallback, q.purpose), ("procedure", 0, false, Purpose::Review));
+        assert!(ctl.pending.as_ref().unwrap().worked.is_some());
+        // Closing and reopening asks the same question with the same working.
+        let mut reopened = Controller::open(&rig.store, &rig.course).unwrap();
+        rig.with(|cx| reopened.next(cx)).unwrap();
+        assert_eq!(reopened.pending, ctl.pending);
+        let asked_of_others = rig.store.events(rig.course.id).unwrap().into_iter().any(|e| match e.1.kind {
+            EventKind::ProbeIssued { kc, probe: ProbeKind::Apply, .. } => rig.course.content.kcs[kc].kind != "procedure",
+            _ => false,
+        });
+        assert!(!asked_of_others);
+
+        // Half an answer: a narrower question is coming, so the working stays back.
+        let one_point = if kc.slug == "commit-current-term" { "Counting replicas is never enough for an earlier one." } else { kc.rubric[0].point.as_str() };
+        let half = rig.with(|cx| ctl.answer(cx, one_point, None, 20_000)).unwrap();
+        assert_eq!((half.verdict, half.closed.is_none(), half.worked.is_none()), (Verdict::Vague, true, true));
+        // The narrower question has no case of its own, and is asked all the same.
+        let Step::Probe(narrow) = rig.with(|cx| ctl.next(cx)).unwrap() else { panic!("expected a narrower question") };
+        assert_eq!((narrow.probe, narrow.depth, narrow.fallback), (ProbeKind::Apply, 1, false));
+        assert!(ctl.pending.as_ref().unwrap().worked.is_none());
+    }
+
+    #[test]
+    fn the_working_comes_with_the_close_or_the_source_and_the_marker_has_it() {
+        use crate::llm::{Request, Role};
+        use std::sync::Mutex;
+
+        /// The offline tutor, keeping what the grader was sent.
+        struct Watched(OfflineTutor, Mutex<Vec<String>>);
+        impl Llm for Watched {
+            fn offline_notes(&self) -> bool {
+                self.0.offline_notes()
+            }
+            fn complete(&self, req: &Request) -> Result<serde_json::Value, LlmError> {
+                if req.role == Role::Grader {
+                    self.1.lock().unwrap().push(req.user.to_string());
+                }
+                self.0.complete(req)
+            }
+            fn describe(&self) -> String {
+                self.0.describe()
+            }
+        }
+
+        // Answered in full: the episode closes and the working is shown with it.
+        let mut rig = Rig::new(false);
+        let mut ctl = Controller::open(&rig.store, &rig.course).unwrap();
+        let q = until_apply(&mut rig, &mut ctl);
+        let full = rig.course.content.kcs[q.kc].rubric.iter().map(|r| r.point.as_str()).collect::<Vec<_>>().join(" ");
+        let llm = Watched(OfflineTutor::new(), Mutex::new(Vec::new()));
+        let mut tick = || 900 * 86_400_000;
+        let done = ctl.answer(&mut Cx { store: &rig.store, course: &rig.course, llm: &llm, clock: &mut tick }, &full, None, 30_000).unwrap();
+        assert!(done.closed.is_some());
+        let worked = done.worked.expect("the working is shown when the episode closes");
+        assert!(worked.steps.len() >= 2 && !worked.result.is_empty());
+        let sent = llm.1.lock().unwrap();
+        assert!(sent[0].contains("\nWorked solution:\n  step 1: ") && sent[0].contains(&format!("\n  result: {}\n", worked.result)), "{}", sent[0]);
+        // It is kept with the transcript.
+        let (_, _, grade) = rig.store.recent_exchanges(rig.course.id, q.kc, 1).unwrap().pop().unwrap();
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&grade.unwrap()).unwrap()["worked"]["result"], worked.result.as_str());
+
+        // Not known: the source comes next, and the working with it.
+        let mut rig = Rig::new(false);
+        let mut ctl = Controller::open(&rig.store, &rig.course).unwrap();
+        until_apply(&mut rig, &mut ctl);
+        let gave = rig.with(|cx| ctl.give_up(cx, 5_000)).unwrap();
+        assert!(gave.closed.is_none() && gave.worked.is_some());
+        assert!(matches!(rig.with(|cx| ctl.next(cx)).unwrap(), Step::Tell { .. }));
     }
 
     #[test]

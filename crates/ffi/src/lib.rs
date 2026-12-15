@@ -24,7 +24,7 @@ use meno_engine::llm::responses::{self, OpenAiResponses};
 use meno_engine::llm::{Llm, LlmError, Request, Role, MODEL_TIMEOUT};
 use meno_engine::offline::{self, OfflineTutor};
 use meno_engine::store::{Course, Store};
-use meno_engine::{guards, ingest, reports, roles, video::VideoContext};
+use meno_engine::{guards, ingest, record, reports, roles, video::VideoContext};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock, TryLockError};
@@ -429,7 +429,7 @@ impl Engine {
         s.question = None;
         let points = s.course.content.kcs[kc].rubric.len() as u32;
         s.turns.push(Turn { question, answer: String::new(), verdict: Verdict::GaveUp, hits: 0, points });
-        let result = self.settle(s, conceded.placement, conceded.placement_finished, conceded.closed, None);
+        let result = self.settle(s, conceded.placement, conceded.placement_finished, conceded.closed, None, conceded.worked);
         self.look_ahead(s);
         Ok(result)
     }
@@ -464,10 +464,13 @@ impl Engine {
         self.llm.read().unwrap_or_else(|e| e.into_inner()).0.clone()
     }
 
-    /// A video-specific selection must never replace the running tutor or
-    /// fall back to a different account if its credentials are missing.
-    fn video_model(&self, config: Option<ModelConfig>) -> SharedLlm {
-        config.map_or_else(|| self.model(), |c| build_model(&c).0)
+    /// Keep the optional argument for binding compatibility. Never infer a
+    /// video provider, credential or model from the running study session.
+    fn video_model(config: Option<ModelConfig>) -> Result<OpenAiResponses, MenoError> {
+        let Some(ModelConfig { provider: Provider::ChatGpt, api_key: Some(token), model: Some(name), base_url: None, .. }) = config else {
+            return Err(LlmError::video_config().into());
+        };
+        Ok(OpenAiResponses::for_video(&token, &name)?)
     }
 
     fn active_id(&self) -> Result<i64, MenoError> {
@@ -627,13 +630,13 @@ impl Engine {
         // Placement gives no feedback.
         let attempt = (!graded.placement).then(|| AttemptView { correction: (s.ctl.state.exam && graded.verdict != meno_core::evidence::Verdict::Pass)
             .then(|| s.course.content.kcs[kc].statement.clone()), verdict: graded.verdict.into(), hits, points });
-        let result = self.settle(s, graded.placement, graded.placement_finished, graded.closed, attempt);
+        let result = self.settle(s, graded.placement, graded.placement_finished, graded.closed, attempt, graded.worked);
         self.look_ahead(s);
         result
     }
 
     /// After an answer or a concession: show the closed episode, or go on.
-    fn settle(&self, s: &mut Session, placement: bool, finished: bool, closed: Option<Closed>, attempt: Option<AttemptView>) -> SubmitResult {
+    fn settle(&self, s: &mut Session, placement: bool, finished: bool, closed: Option<Closed>, attempt: Option<AttemptView>, worked: Option<guards::Worked>) -> SubmitResult {
         // Of what is in the plan: the rest was not being placed.
         let placement_result = finished.then(|| PlacementResult {
             known: s.ctl.state.kcs.iter().filter(|k| k.inferred && !k.aside).count() as u32,
@@ -659,7 +662,8 @@ impl Engine {
                 }
             }
         };
-        SubmitResult { attempt, placement: placement_result, outcome }
+        let worked = worked.map(|w| WorkedView { steps: w.steps, result: w.result });
+        SubmitResult { attempt, worked, placement: placement_result, outcome }
     }
 
     fn waiting(s: &Session) -> Result<(Kc, String), MenoError> {
@@ -732,6 +736,15 @@ impl Engine {
         store.course_ids()?.into_iter().map(|id| self.summarise(&store, id, active)).collect()
     }
 
+    /// Every concept the learner has shown they understand, across all their
+    /// courses, archived ones included: tested directly and held at the level
+    /// its course counts as mastered. Strongest first. Nothing is stored for
+    /// it; it is read from each course's history.
+    pub fn record_understood(&self) -> Result<Vec<UnderstoodView>, MenoError> {
+        let store = lock(&self.store);
+        Ok(record::understood(&store, (self.clock)())?.into_iter().map(Into::into).collect())
+    }
+
     /// The parts a topic should be split into, when it names more than one
     /// short course can teach: a whole exam or subject. Empty when one course
     /// will do, which a request for a single idea gets without the model
@@ -766,12 +779,19 @@ impl Engine {
             }
             other => course::build_unless(&*llm, &other.into_engine()?, &mut |p| listener.progress(p.into()), &cancelled)?,
         };
+        // What the learner already understands in their other courses, matched
+        // to this one before it is stored. The model is asked only if there is
+        // something to match against, and without the database held. A match
+        // that cannot be made leaves the course starting from nothing.
+        let known = record::understood(&lock(&self.store), (self.clock)()).unwrap_or_default();
+        let carried = if cancelled() { Vec::new() } else { record::matches(&*llm, &content, &known).unwrap_or_default() };
         let mut store = lock(&self.store);
         // Asked again with the database in hand: after this the course exists.
         if cancelled() {
             return Err(MenoError::Failed { message: course::Cancelled.to_string() });
         }
         let id = course::save(&mut store, &content, (self.clock)())?;
+        record::carry(&store, id, &carried, (self.clock)())?;
         let mut active = lock(&self.active);
         let active = *active.get_or_insert(id);
         self.summarise(&store, id, Some(active))
@@ -1100,6 +1120,37 @@ impl Engine {
         Ok(ExplanationView { text: out.text, grounding: out.grounding })
     }
 
+    /// Answer a question the learner asks about a component's source, from
+    /// that source. Refused for a source the learner has not yet been shown
+    /// or recalled, since it would give the answer away. If the source does
+    /// not answer the question the learner is told so. Nothing is recorded,
+    /// and no question or grade is affected.
+    pub fn study_ask(&self, kc: u32, question: String) -> Result<AskResult, MenoError> {
+        let question = question.trim();
+        if question.is_empty() || question.chars().count() > roles::MAX_ASKED_CHARS {
+            return Err(failed("Ask a question of up to 500 characters."));
+        }
+        let id = self.active_id()?;
+        // Read what is needed and let go of the database before the model is asked.
+        let course = {
+            let store = lock(&self.store);
+            let course = store.load_course(id)?;
+            let (engine, state, _) = replay(&store, &course)?;
+            let scene = Scene { course: &course, engine: &engine, state: &state, now: (self.clock)() };
+            if kc as usize >= course.content.kcs.len() {
+                return Err(failed("That is not part of this course."));
+            }
+            if !scene.source_seen(kc as Kc) {
+                return Err(failed("The source for this is hidden until you have answered from memory or been shown it."));
+            }
+            course
+        };
+        Ok(match roles::ask(&*self.model(), &course.content.kcs[kc as usize], &course.content.chunks, question)? {
+            roles::Asked::Answered(a) => AskResult::Answered { answer: ExplanationView { text: a.text, grounding: a.grounding } },
+            roles::Asked::NotInSource => AskResult::NotInSource,
+        })
+    }
+
     /// A cache key for the course material, included concepts and study goal.
     pub fn video_revision(&self, id: i64) -> Result<String, MenoError> {
         let context = VideoContext::load(&lock(&self.store), id)?;
@@ -1110,16 +1161,16 @@ impl Engine {
     /// changing the active course or recording a study event. The snapshot
     /// releases the database before requesting the structured scene plan.
     pub fn video_lesson(&self, id: i64, kc: Option<u32>, review: bool, config: Option<ModelConfig>) -> Result<String, MenoError> {
-        let llm = self.video_model(config);
+        let llm = Self::video_model(config)?;
         let context = VideoContext::load(&lock(&self.store), id)?;
-        Ok(context.lesson(&*llm, kc.map(|k| k as Kc), review, (self.clock)())?)
+        Ok(context.lesson(&llm, kc.map(|k| k as Kc), review, (self.clock)())?)
     }
 
     /// Explain a paused scene from its verified passage. No progress credit.
     pub fn video_ask(&self, id: i64, source: String, question: String, config: Option<ModelConfig>) -> Result<String, MenoError> {
-        let llm = self.video_model(config);
+        let llm = Self::video_model(config)?;
         let context = VideoContext::load(&lock(&self.store), id)?;
-        Ok(context.ask(&*llm, &source, &question)?)
+        Ok(context.ask(&llm, &source, &question)?)
     }
 
     /// The source has been read; go on to the retest.

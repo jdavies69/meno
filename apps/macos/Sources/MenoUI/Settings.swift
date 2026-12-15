@@ -105,6 +105,11 @@ public final class SettingsStore {
     var multipleChoice: Bool { didSet { save("multipleChoice", multipleChoice) } }
     var returnChecksAnswer: Bool { didSet { save("returnChecksAnswer", returnChecksAnswer) } }
     var appearance: Appearance { didSet { save("appearance", appearance.rawValue) } }
+    #if os(macOS)
+    var narration: NarrationOptions {
+        didSet { save("videoNarration", try? JSONEncoder().encode(narration)) }
+    }
+    #endif
     /// Show how many reviews are due on the Dock icon.
     var dockBadge: Bool { didSet { save("dockBadge", dockBadge) } }
     /// The parts of the last broad topic asked for, kept so they can be started later.
@@ -151,6 +156,10 @@ public final class SettingsStore {
         multipleChoice = !demo && defaults.bool(forKey: "multipleChoice")
         returnChecksAnswer = !demo && defaults.bool(forKey: "returnChecksAnswer")
         appearance = string("appearance").flatMap(Appearance.init) ?? .system
+        #if os(macOS)
+        narration = demo ? NarrationOptions() : defaults.data(forKey: "videoNarration")
+            .flatMap { try? JSONDecoder().decode(NarrationOptions.self, from: $0) } ?? NarrationOptions()
+        #endif
         lastCourse = demo ? nil : defaults.object(forKey: "lastCourse") as? Int64
         dockBadge = demo || defaults.object(forKey: "dockBadge") == nil ? true : defaults.bool(forKey: "dockBadge")
         syllabus = demo ? nil : defaults.data(forKey: "syllabus").flatMap { try? JSONDecoder().decode(AppModel.Syllabus.self, from: $0) }

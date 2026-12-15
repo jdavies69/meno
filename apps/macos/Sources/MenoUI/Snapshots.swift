@@ -272,7 +272,7 @@ public enum Snapshots {
             let client = try await EngineClient.open(databasePath: databasePath, model: offline)
             let course = try await client.read { try $0.courseAddSample(history: true) }
             try await VideoChecks.run(client: client, course: course)
-            lines.append("videos: verified plan selection, offline lesson, scene lookup, replacement, removal and unchanged history")
+            lines.append("videos: verified Astra-only plan, offline rejection, voice selection, pacing, appearance, scene lookup, replacement, removal and unchanged history")
             lines.append("created \(course.title): \(course.components) components, \(course.mastered) mastered, \(course.due) due")
             let map = try await client.read { try $0.mapGet() }
             lines.append("map: \(map.nodes.count) nodes, \(map.edges.count) edges, statuses \(map.nodes.map { "\($0.status)" }.joined(separator: " "))")

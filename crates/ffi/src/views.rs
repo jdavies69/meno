@@ -44,6 +44,8 @@ pub enum ProbeKind {
     EdgeCase,
     DevilsAdvocate,
     Connect,
+    /// Carry the procedure out on a concrete case.
+    Apply,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -106,6 +108,7 @@ impl From<meno_core::ProbeKind> for ProbeKind {
             meno_core::ProbeKind::EdgeCase => Self::EdgeCase,
             meno_core::ProbeKind::DevilsAdvocate => Self::DevilsAdvocate,
             meno_core::ProbeKind::Connect => Self::Connect,
+            meno_core::ProbeKind::Apply => Self::Apply,
         }
     }
 }
@@ -158,6 +161,8 @@ pub struct CourseSummary {
     pub unstarted: u32,
     /// Placement has not finished.
     pub placement: bool,
+    /// Components placement was told the learner already holds in another course.
+    pub carried: u32,
     /// At least one episode has closed.
     pub started: bool,
     pub next_due_ms: Option<i64>,
@@ -408,10 +413,50 @@ pub enum SubmitOutcome {
     NextFailed { message: String },
 }
 
+/// One concept the learner has shown they understand, in any course.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct UnderstoodView {
+    pub course: i64,
+    pub course_title: String,
+    /// The course has been archived. What was learned in it still counts.
+    pub archived: bool,
+    pub kc: u32,
+    /// The slug in reading form.
+    pub title: String,
+    pub statement: String,
+    pub area: String,
+    pub level: u8,
+    pub level_label: String,
+    /// Predicted recall now.
+    pub recall: Option<f64>,
+}
+
+/// What a question the learner asked about a concept's source came to.
+#[derive(Clone, Debug, PartialEq, uniffi::Enum)]
+pub enum AskResult {
+    /// An answer written by the model from the source, with the words of the
+    /// source it rests on.
+    Answered { answer: ExplanationView },
+    /// The source does not answer the question. Nothing was made up.
+    NotInSource,
+}
+
+/// The case a question set, worked through.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct WorkedView {
+    pub steps: Vec<String>,
+    /// What the steps arrive at.
+    pub result: String,
+}
+
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct SubmitResult {
     /// `None` in placement, which gives no feedback.
     pub attempt: Option<AttemptView>,
+    /// The case the question set, worked through, when it asked for a
+    /// procedure to be carried out and nothing more will be asked before the
+    /// answer is shown.
+    pub worked: Option<WorkedView>,
     /// Set by the answer that settles placement.
     pub placement: Option<PlacementResult>,
     pub outcome: SubmitOutcome,
@@ -552,6 +597,23 @@ pub struct Scene<'a> {
     pub engine: &'a CoreEngine,
     pub state: &'a State,
     pub now: Ts,
+}
+
+impl From<meno_engine::record::Understood> for UnderstoodView {
+    fn from(u: meno_engine::record::Understood) -> Self {
+        Self {
+            course: u.course,
+            course_title: u.course_title,
+            archived: u.archived,
+            kc: u.kc as u32,
+            title: reading_form(&u.slug),
+            statement: u.statement,
+            area: u.area,
+            level: u.level,
+            level_label: LEVEL_LABELS[usize::from(u.level.min(5))].to_string(),
+            recall: u.recall,
+        }
+    }
 }
 
 fn reading_form(slug: &str) -> String {
@@ -715,6 +777,7 @@ impl Scene<'_> {
             ready_new,
             unstarted: self.planned().filter(|&k| self.state.kcs[k].mem.is_none()).count() as u32,
             placement: self.state.mode == Mode::Placement,
+            carried: self.state.kcs.iter().filter(|k| k.carried).count() as u32,
             started,
             next_due_ms: self.next_due(),
             active,

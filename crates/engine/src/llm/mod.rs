@@ -32,6 +32,8 @@ pub enum Role {
     Explainer,
     /// Sorts the components of a course into areas.
     Sorter,
+    /// Says which components of a new course the learner already holds in another.
+    Matcher,
     /// Plans a narrated lesson. The host draws and speaks the scenes.
     Video,
     /// Answers a question using a paused scene's verified source.
@@ -39,6 +41,10 @@ pub enum Role {
 }
 
 impl Role {
+    pub(crate) fn is_video(self) -> bool {
+        matches!(self, Self::Video | Self::VideoAsk)
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Role::Primer => "primer",
@@ -48,6 +54,7 @@ impl Role {
             Role::Scoper => "scoper",
             Role::Explainer => "explainer",
             Role::Sorter => "sorter",
+            Role::Matcher => "matcher",
             Role::Video => "video",
             Role::VideoAsk => "video_ask",
         }
@@ -71,6 +78,12 @@ pub enum LlmError {
     Refused(String),
     Truncated,
     BadJson(String),
+}
+
+impl LlmError {
+    pub fn video_config() -> Self {
+        Self::Config("Video lessons and questions require GPT-6.3 Astra through ChatGPT. Check your account in Settings.".into())
+    }
 }
 
 impl fmt::Display for LlmError {

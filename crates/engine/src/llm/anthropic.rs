@@ -40,12 +40,14 @@ impl Anthropic {
         Self { url, key: key.trim().to_string(), model: pick(model, DEFAULT_MODEL), fallbacks, agent }
     }
 
-    /// Allow more reasoning for a long source or a multi-scene lesson.
+    /// Reading a long source and building a graph is the one hard job; the
+    /// other roles are short and are called once per question.
     fn effort(role: Role) -> &'static str {
         match role {
-            Role::Extractor | Role::Video => "high",
-            Role::Primer | Role::Prober | Role::Grader | Role::Explainer | Role::VideoAsk => "medium",
+            Role::Extractor => "high",
+            Role::Primer | Role::Prober | Role::Grader | Role::Explainer | Role::Matcher => "medium",
             Role::Scoper | Role::Sorter => "low",
+            Role::Video | Role::VideoAsk => unreachable!("video requests are rejected before creating the body"),
         }
     }
 
@@ -91,6 +93,9 @@ pub(crate) fn parse_response(status: u16, resp: &Value) -> Result<Value, LlmErro
 
 impl Llm for Anthropic {
     fn complete(&self, req: &Request) -> Result<Value, LlmError> {
+        if req.role.is_video() {
+            return Err(LlmError::video_config());
+        }
         let mut call = self
             .agent
             .post(&self.url)

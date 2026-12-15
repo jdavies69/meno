@@ -54,6 +54,7 @@ extension ProbeKind {
         case .edgeCase: "Edge case"
         case .devilsAdvocate: "Devil's advocate"
         case .connect: "Connect"
+        case .apply: "Apply"
         }
     }
 }

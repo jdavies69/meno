@@ -8,7 +8,7 @@ use meno_engine::controller::{Controller, Cx};
 use meno_engine::course::{self, Progress};
 use meno_engine::reports::{self, Optimised};
 use meno_engine::store::{self, Store};
-use meno_engine::{Res, ingest, llm, now};
+use meno_engine::{Res, ingest, llm, now, record};
 use std::io::Write;
 use std::path::PathBuf;
 
@@ -23,6 +23,7 @@ Get started
 More commands
   meno learn <url | file | \"topic\">                    build a course for later
   meno status                                           skill map
+  meno known                                            what you understand, across every course
   meno courses [--archived]                             list courses
   meno add <id> <url | file | what else to cover>        add material or a direction to a course
   meno areas                                            the parts of a course, and where you stand in each
@@ -204,6 +205,7 @@ fn report(p: Progress, adding: bool) {
 fn learn(store: &mut Store, llm: &dyn llm::Llm, arg: &str) -> Res<i64> {
     let content = course::build(llm, &ingest::Source::detect(arg), &mut |p| report(p, false))?;
     let id = course::save(store, &content, now())?;
+    let carried = record::carry_into(store, llm, id, now())?;
 
     let count = |kind: &str| content.kcs.iter().filter(|k| k.kind == kind).count();
     println!("\nCourse {id}: {}", content.title);
@@ -217,6 +219,9 @@ fn learn(store: &mut Store, llm: &dyn llm::Llm, arg: &str) -> Res<i64> {
         content.kcs.iter().map(|k| k.misconceptions.len()).sum::<usize>()
     );
     println!("  Every component and rubric point was found word for word in the source.");
+    if carried > 0 {
+        println!("  {carried} of them match something you already understand in another course. Placement starts from that, and still checks.");
+    }
     Ok(id)
 }
 
@@ -239,6 +244,28 @@ fn study(store: &Store, course: &store::Course, llm: &dyn llm::Llm, limit: Optio
             s.rejected_probes, s.fallback_probes, s.overclaims
         );
     }
+    Ok(())
+}
+
+/// Everything understood, across every course.
+fn known(store: &Store) -> Res<()> {
+    let record = record::understood(store, now())?;
+    if record.is_empty() {
+        println!("Nothing yet. A concept is listed once you have been tested on it directly and can do it independently.");
+        return Ok(());
+    }
+    let mut course = None;
+    let mut by_course = record.clone();
+    by_course.sort_by_key(|u| u.course);
+    for u in &by_course {
+        if course != Some(u.course) {
+            course = Some(u.course);
+            println!("\n{}{}", u.course_title, if u.archived { " (archived)" } else { "" });
+        }
+        let recall = u.recall.map_or(String::new(), |r| format!(", recall {:.0}%", r * 100.0));
+        println!("  {} (level {}{recall})\n    {}", u.slug, u.level, u.statement);
+    }
+    println!("\n{} concepts understood. A new course is matched against these, so placement starts from what you know.", record.len());
     Ok(())
 }
 
@@ -322,7 +349,7 @@ fn run_eval(args: &Args) -> Res<bool> {
         failures.extend(eval::live(&suite, llm.as_ref(), &mut out, args.value("--save").map(std::path::Path::new))?);
     } else if !args.has("--recorded") {
         writeln!(out, "Grader agreement (Cohen's kappa against the labels) needs a model: meno eval --live --save run.json")?;
-        writeln!(out, "That makes about {} grader calls and {} prober calls.", suite.grading.len(), suite.kcs.len() * 4)?;
+        writeln!(out, "That makes about {} grader calls, {} prober calls and {} for learner questions.", suite.grading.len(), suite.kcs.len() * 4 + suite.kcs.iter().filter(|k| k.kind == "procedure").count(), suite.asks.len())?;
     }
     if failures.is_empty() {
         writeln!(out, "\nPASS")?;
@@ -374,6 +401,7 @@ fn run() -> Res<bool> {
             study(&store, &course, llm::from_env()?.as_ref(), limit)?;
         }
         "status" => status(&Store::open(&path)?, &args)?,
+        "known" => known(&Store::open(&path)?)?,
         "courses" => {
             let store = Store::open(&path)?;
             let archived = args.has("--archived");

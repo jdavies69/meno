@@ -62,9 +62,16 @@ pub struct Diagnostic {
     /// Components that are out of the plan, as a bitmask: not asked about,
     /// and not waited on.
     aside: u128,
+    /// Components the learner was found to hold elsewhere, as a bitmask.
+    carried: u128,
     asked: u32,
     rng: Rng,
 }
+
+/// What a component held in another course counts for: as much as the right
+/// answer picked from this many options. The match between the two is a
+/// model's reading of two texts, not a measurement of the learner.
+pub const CARRIED_AS_PICK_FROM: u8 = 3;
 
 fn entropy(p: f64) -> f64 {
     if p <= 0.0 || p >= 1.0 { 0.0 } else { -(p * p.log2() + (1.0 - p) * (1.0 - p).log2()) }
@@ -102,6 +109,7 @@ impl Diagnostic {
             prior: structural_prior(graph),
             marginal: vec![0.0; graph.len()],
             aside: 0,
+            carried: 0,
             asked: 0,
             rng: Rng::new(seed),
         };
@@ -164,6 +172,22 @@ impl Diagnostic {
             self.rejuvenate(graph, cfg);
         }
         self.refresh_marginals();
+    }
+
+    /// Take in that the learner holds a matching component in another course.
+    /// It moves the belief and is not a question: it does not count toward
+    /// the limit, and the component may still be asked about. Counted once.
+    pub fn carry(&mut self, graph: &KcGraph, cfg: &DiagCfg, k: Kc) {
+        if self.carried >> k & 1 == 1 {
+            return;
+        }
+        self.carried |= 1 << k;
+        self.observe(graph, cfg, k, true, CARRIED_AS_PICK_FROM);
+        self.asked -= 1;
+    }
+
+    pub fn was_carried(&self, k: Kc) -> bool {
+        self.carried >> k & 1 == 1
     }
 
     /// Systematic resampling to equal weights.

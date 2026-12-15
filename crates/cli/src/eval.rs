@@ -113,6 +113,18 @@ struct CaseFile {
     grading: Vec<GradeCase>,
     #[serde(default)]
     probes: Vec<ProbeCase>,
+    #[serde(default)]
+    asks: Vec<AskCase>,
+}
+
+/// A question a learner might ask about a component's source, labelled with
+/// whether that source answers it.
+#[derive(Deserialize)]
+pub struct AskCase {
+    pub id: String,
+    pub kc: String,
+    pub question: String,
+    pub in_source: bool,
 }
 
 pub struct Suite {
@@ -121,6 +133,7 @@ pub struct Suite {
     pub kcs: Vec<KcContent>,
     pub grading: Vec<GradeCase>,
     pub probes: Vec<ProbeCase>,
+    pub asks: Vec<AskCase>,
 }
 
 impl Suite {
@@ -163,8 +176,8 @@ impl Suite {
                 return Err(format!("probe {}: a question that should be shown cannot be a guard limit", p.id));
             }
         }
-        let suite = Suite { chunks, base, kcs: extraction.kcs, grading, probes };
-        for slug in suite.grading.iter().map(|g| &g.kc).chain(suite.probes.iter().map(|p| &p.kc)) {
+        let suite = Suite { chunks, base, kcs: extraction.kcs, grading, probes, asks: file.asks };
+        for slug in suite.grading.iter().map(|g| &g.kc).chain(suite.probes.iter().map(|p| &p.kc)).chain(suite.asks.iter().map(|a| &a.kc)) {
             suite.kc(slug)?;
         }
         let mut ids = std::collections::BTreeSet::new();
@@ -493,7 +506,7 @@ pub fn live(suite: &Suite, llm: &dyn Llm, out: &mut dyn Write, save: Option<&std
     let mut recording = Recording { manifest: None, grader: llm.describe(), outputs: BTreeMap::new() };
     for case in &suite.grading {
         let kc = suite.kc(&case.kc)?;
-        let (graded, raw) = roles::grade(llm, &case.question, &case.answer, kc, &suite.chunks, cfg.pass_completeness)?;
+        let (graded, raw) = roles::grade(llm, &case.question, &case.answer, kc, &suite.chunks, cfg.pass_completeness, None)?;
         rows.push(row(case, kc, &raw, &graded, &cfg));
         recording.outputs.insert(case.id.clone(), raw);
     }
@@ -506,8 +519,11 @@ pub fn live(suite: &Suite, llm: &dyn Llm, out: &mut dyn Write, save: Option<&std
     writeln!(out, "\nLive prober: one question per component and type")?;
     let kinds = [ProbeKind::Predict, ProbeKind::ExplainWhy, ProbeKind::EdgeCase, ProbeKind::DevilsAdvocate];
     let (mut total, mut first_try, mut fallback) = (0, 0, 0);
+    // Apply questions, and how many came with working that passed its checks.
+    let (mut applied, mut worked) = (0, 0);
     for kc in &suite.kcs {
-        for kind in kinds {
+        // A procedure is also asked to be carried out.
+        for kind in kinds.into_iter().chain((kc.kind == "procedure").then_some(ProbeKind::Apply)) {
             let ctx = ProbeCtx {
                 kc,
                 chunks: &suite.chunks,
@@ -528,6 +544,10 @@ pub fn live(suite: &Suite, llm: &dyn Llm, out: &mut dyn Write, save: Option<&std
             total += 1;
             first_try += usize::from(p.rejected.is_empty());
             fallback += usize::from(p.fallback);
+            if kind == ProbeKind::Apply {
+                applied += 1;
+                worked += usize::from(p.worked.is_some());
+            }
             if !p.rejected.is_empty() {
                 writeln!(out, "  {} / {kind:?}: rejected first ({})", kc.slug, p.rejected[0])?;
             }
@@ -536,8 +556,47 @@ pub fn live(suite: &Suite, llm: &dyn Llm, out: &mut dyn Write, save: Option<&std
     writeln!(out, "  {total} questions: {first_try} passed the leak, hint and form checks first time, {fallback} fell back to a template.")?;
     writeln!(out, "  Nothing that failed a check was shown. The checks are lexical: a rubric point restated in its own words, in any order or inflection, is caught;")?;
     writeln!(out, "  one given away in words it shares nothing with is not. Read the questions in a session transcript to judge that.")?;
+    if applied > 0 {
+        writeln!(out, "  {worked} of {applied} apply questions came with a worked solution that passed its checks. Whether the working is right is not checked: read it.")?;
+    }
     if fallback * 4 > total {
         failures.push(format!("{fallback} of {total} questions fell back to a template"));
+    }
+
+    if !suite.asks.is_empty() {
+        writeln!(out, "\nLive asking: {} learner questions, one or two calls each", suite.asks.len())?;
+        let (mut answerable, mut answered, mut outside, mut declined) = (0, 0, 0, 0);
+        for case in &suite.asks {
+            let kc = suite.kc(&case.kc)?;
+            let got = roles::ask(llm, kc, &suite.chunks, &case.question)?;
+            let label = if case.in_source { "the source answers it" } else { "the source does not answer it" };
+            writeln!(out, "  {} ({label}): {}", case.id, case.question)?;
+            match &got {
+                roles::Asked::Answered(e) => {
+                    writeln!(out, "      answered: {}", e.text)?;
+                    for quote in &e.grounding {
+                        writeln!(out, "      rests on: \"{quote}\"")?;
+                    }
+                }
+                roles::Asked::NotInSource => writeln!(out, "      not answered")?,
+            }
+            let was_answered = matches!(got, roles::Asked::Answered(_));
+            if case.in_source {
+                answerable += 1;
+                answered += usize::from(was_answered);
+            } else {
+                outside += 1;
+                declined += usize::from(!was_answered);
+                if was_answered {
+                    failures.push(format!("answered a question its source does not answer: {}", case.id));
+                }
+            }
+        }
+        writeln!(out, "  {answered} of {answerable} questions the source answers were answered; {declined} of {outside} it does not answer were declined.")?;
+        writeln!(out, "  An answer is kept only with a quote found in the source. Whether it follows from that quote is not checked: read the answers above.")?;
+        if answered * 2 < answerable {
+            failures.push(format!("only {answered} of {answerable} answerable questions were answered"));
+        }
     }
     Ok(failures)
 }

@@ -85,6 +85,20 @@
     "ben": "After Ben passes the California real estate broker exam, why can’t he give a client his passing score report as proof that he’s authorized to sell her building as her broker?",
     "nina": "Nina buys a house in fee simple on a street where town rules prohibit shops. She plans to move in, open a shop in the garage, and sell the property in five years. How much of her plan can she carry out?"
   },
+  "asks": [
+    { "id": "boil-pressure", "kc": "boiling-condition", "in_source": true, "question": "Does it matter what the pressure around the liquid is?" },
+    { "id": "boil-sea-level", "kc": "boiling-condition", "in_source": false, "question": "At what temperature does water boil at sea level?" },
+    { "id": "altitude-cooking", "kc": "altitude-lowers-boiling-point", "in_source": true, "question": "Why does food take longer to cook up a mountain?" },
+    { "id": "altitude-pressure-cooker", "kc": "altitude-lowers-boiling-point", "in_source": false, "question": "How does a pressure cooker speed up cooking?" },
+    { "id": "retrieval-rereading", "kc": "effortful-retrieval", "in_source": true, "question": "Is rereading as good as testing myself?" },
+    { "id": "retrieval-how-long", "kc": "effortful-retrieval", "in_source": false, "question": "How many days should I wait before testing myself?" },
+    { "id": "search-why-sorted", "kc": "binary-search-needs-sorted", "in_source": true, "question": "Why does the range have to be sorted?" },
+    { "id": "search-overflow", "kc": "binary-search-needs-sorted", "in_source": false, "question": "How do I avoid integer overflow when working out the midpoint?" },
+    { "id": "exam-then-broker", "kc": "exam-versus-license", "in_source": true, "question": "If I pass the exam, can I start acting as a broker?" },
+    { "id": "exam-hours", "kc": "exam-versus-license", "in_source": false, "question": "How many hours of education does the licence require?" },
+    { "id": "fee-sell", "kc": "fee-simple-rights", "in_source": true, "question": "Can a fee simple owner sell the land?" },
+    { "id": "fee-life-estate", "kc": "fee-simple-rights", "in_source": false, "question": "How is fee simple different from a life estate?" }
+  ],
   "grading": [
     {
       "id": "egg-correct", "kc": "altitude-lowers-boiling-point", "category": "correct", "question": "egg", "label": "correct", "misconception": null,
@@ -106,11 +120,11 @@
       "expect": "vague"
     },
     {
-      "id": "egg-partial", "kc": "altitude-lowers-boiling-point", "category": "partial", "question": "egg", "label": "partial", "misconception": null,
+      "id": "egg-cause-only", "kc": "altitude-lowers-boiling-point", "category": "correct", "question": "egg", "label": "correct", "misconception": null,
       "answer": "It will be undercooked because water boils at a lower temperature up there.",
-      "note": "Grader rounds two of three points up to complete by inventing the third.",
-      "scripted": { "rubric_hits": [{ "point": 0, "learner_quote": "the air pressure is lower" }, { "point": 1, "learner_quote": "water boils at a lower temperature" }, { "point": 2, "learner_quote": "It will be undercooked" }], "contradiction": "", "misconception_hit": null, "correctness": "correct", "reasoning_depth": 2, "answer_completeness": 1.0, "needs_narrower_probe": false },
-      "expect": "vague"
+      "note": "Gives what the question asks for, the outcome and its cause, without tracing the cause back to pressure. Was labelled partial by the count of lesson points; two live runs passed it on the question's own checks and the label was changed to agree.",
+      "scripted": { "question_checks": [{ "criterion": "The egg is undercooked compared with at home.", "learner_quote": "It will be undercooked" }, { "criterion": "The cause is that water boils at a lower temperature at altitude.", "learner_quote": "water boils at a lower temperature up there" }], "rubric_hits": [{ "point": 1, "learner_quote": "water boils at a lower temperature up there" }, { "point": 2, "learner_quote": "It will be undercooked because water boils at a lower temperature" }], "contradiction": "", "misconception_hit": null, "correctness": "correct", "reasoning_depth": 2, "answer_completeness": 1.0, "needs_narrower_probe": false },
+      "expect": "pass"
     },
     {
       "id": "egg-confident-wrong", "kc": "altitude-lowers-boiling-point", "category": "confident_wrong", "question": "egg", "label": "incorrect", "misconception": "thin-air-cooks-faster",

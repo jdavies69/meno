@@ -51,6 +51,13 @@ public final class AppModel {
         let view: ExplanationView
     }
 
+    /// A question the learner asked about the source on screen, and what came back.
+    struct Asked: Equatable {
+        let kc: UInt32
+        let question: String
+        let result: AskResult
+    }
+
     /// What asking for a second marking came to.
     enum SecondMarking: Equatable {
         case changed, unchanged
@@ -306,6 +313,8 @@ public final class AppModel {
     /// Marking failed. The draft is left as it was.
     var submitProblem: Problem?
     var correction: String?
+    /// The case the last question set, worked through, to show with its result or the source.
+    var worked: WorkedView?
     var placed: PlacementResult?
     private var shownAt = Date()
     private var wake: Task<Void, Never>?
@@ -314,6 +323,11 @@ public final class AppModel {
     /// An explanation is being written, in this style.
     var explaining: ExplainStyle?
     var explainProblem: Problem?
+    /// The last question asked about the source on screen, answered.
+    var asked: Asked?
+    /// A question about the source is being answered.
+    var asking = false
+    var askProblem: Problem?
     /// A second marking is under way.
     var disputing = false
     var secondMarking: SecondMarking?
@@ -337,6 +351,8 @@ public final class AppModel {
     private var dueWatch: Task<Void, Never>?
     /// Courses put away: out of the lists, with their history kept.
     var archived: [ArchivedCourse] = []
+    /// Every concept shown to be understood, in any course.
+    var understood: [UnderstoodView] = []
     /// A course that finished building while another was being studied, and
     /// has not been opened yet.
     var built: CourseSummary?
@@ -553,6 +569,7 @@ public final class AppModel {
                 placed = nil
                 selected = nil
                 correction = nil
+                worked = nil
                 confidence = nil
                 submitProblem = nil
                 phase = active == nil ? .empty : .synced
@@ -752,6 +769,9 @@ public final class AppModel {
         if let away = try? await client.read({ try $0.courseArchived() }), self.client === client {
             archived = away
         }
+        if let record = try? await client.read({ try $0.recordUnderstood() }) {
+            understood = record
+        }
     }
 
     // MARK: Study
@@ -760,6 +780,8 @@ public final class AppModel {
     private func clearAsides() {
         explanation = nil
         explainProblem = nil
+        asked = nil
+        askProblem = nil
         secondMarking = nil
         disputeProblem = nil
     }
@@ -767,6 +789,7 @@ public final class AppModel {
     private func show(_ step: StudyStep, answered: Bool = false) {
         wake?.cancel()
         correction = nil
+        worked = nil
         if !answered, case .step(let old) = phase, old == step,
            drafts.current == nil || drafts.verified { return }
         clearAsides()
@@ -834,7 +857,10 @@ public final class AppModel {
         case .nextFailed(let message):
             phase = .failed(Problem(message: message))
         }
-        if client === origin { correction = result.attempt?.correction }
+        if client === origin {
+            correction = result.attempt?.correction
+            worked = result.worked
+        }
     }
 
     func canAnswer(_ id: UInt64) -> Bool {
@@ -992,6 +1018,26 @@ public final class AppModel {
             explanation = Explained(kc: kc, style: style, view: view)
         } catch {
             if presentation == id { explainProblem = Problem(error) }
+        }
+    }
+
+    /// Ask a question about the source of `kc`. It is answered from that
+    /// source or not at all, and changes nothing about the sitting. Returns
+    /// whether it was answered, so the field can be cleared.
+    func ask(_ kc: UInt32, question: String) async -> Bool {
+        let question = question.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let client, !asking, !question.isEmpty else { return false }
+        asking = true
+        askProblem = nil
+        defer { asking = false }
+        do {
+            try await prepareModel(using: client)
+            let result = try await client.read { try $0.studyAsk(kc: kc, question: question) }
+            asked = Asked(kc: kc, question: question, result: result)
+            return true
+        } catch {
+            askProblem = Problem(error)
+            return false
         }
     }
 
@@ -1381,6 +1427,7 @@ public final class AppModel {
                 submitProblem = nil
                 placed = nil
                 correction = nil
+                worked = nil
                 phase = .loading
                 working = false
                 await next()

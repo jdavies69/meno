@@ -66,6 +66,9 @@ struct SettingsView: View {
                     #if !MENO_PRIVATE_REVIEW || !MENO_PAD_CHECK
                     Group {
                         modelSection
+                        #if os(macOS)
+                        narrationSection
+                        #endif
                         dataSection
                         preferences
                     }.disabled(model.syncing)
@@ -549,6 +552,15 @@ struct SettingsView: View {
             }
         }
     }
+
+    #if os(macOS)
+    private var narrationSection: some View {
+        @Bindable var settings = settings
+        return Section(title: "Video narration") {
+            NarrationControls(options: $settings.narration)
+        }
+    }
+    #endif
 
     // MARK: Preferences
 

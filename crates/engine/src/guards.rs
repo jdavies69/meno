@@ -2,7 +2,7 @@
 //! text it claims to come from, and every judgement is capped by the evidence
 //! that survived the lookup.
 
-use crate::llm::schema::{ChoiceProbeOut, ExtractOut, GradeCorrectness, GradeOut};
+use crate::llm::schema::{ApplyProbeOut, ChoiceProbeOut, ExtractOut, GradeCorrectness, GradeOut};
 use crate::store::{Anchor, Chunk, KcContent, Misconception, RubricPoint};
 use meno_core::diagnostic::MAX_KCS;
 use meno_core::rng::Rng;
@@ -167,6 +167,12 @@ fn stem(word: &str) -> String {
 /// inflection or order.
 fn stems(s: &str) -> BTreeSet<String> {
     tokens(s).iter().filter(|t| !STOPWORDS.contains(&t.as_str()) && !FILLER.contains(&t.as_str())).map(|t| stem(t)).collect()
+}
+
+/// Whether two statements have an idea in common, by their words. Two
+/// statements a model calls the same that share none are not taken as a match.
+pub fn share_an_idea(a: &str, b: &str) -> bool {
+    !stems(a).is_disjoint(&stems(b))
 }
 
 // ------------------------------------------------------------ extraction
@@ -594,6 +600,136 @@ pub fn chosen(right: bool, misconception: Option<u16>) -> Evidence {
     }
 }
 
+// ---------------------------------------------------------------- worked
+
+const MAX_STEPS: usize = 6;
+const MAX_STEP_CHARS: usize = 280;
+const MAX_RESULT_CHARS: usize = 200;
+
+/// The case an apply question sets, worked through. It is written with the
+/// question, kept from the learner until they have answered, and given to
+/// the marker as the reference.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Worked {
+    pub steps: Vec<String>,
+    /// What the steps arrive at.
+    pub result: String,
+}
+
+/// Check the working a model gave with its apply question. Returns every
+/// fault found. A narrower question may be settled in one step; any other
+/// takes at least two, or it is not a procedure being carried out.
+///
+/// These checks are about form. Whether the working is right rests on the
+/// model, as the right answer among a set of options does.
+pub fn verify_worked(out: &ApplyProbeOut, narrower: bool) -> Result<Worked, Vec<String>> {
+    let mut faults = Vec::new();
+    let steps: Vec<String> = out.steps.iter().map(|s| s.trim().to_string()).collect();
+    let least = if narrower { 1 } else { 2 };
+    if !(least..=MAX_STEPS).contains(&steps.len()) {
+        faults.push(format!("{} steps in the worked solution; give {least} to {MAX_STEPS}", steps.len()));
+    }
+    for (i, step) in steps.iter().enumerate() {
+        if tokens(step).is_empty() {
+            faults.push(format!("step {} of the worked solution is empty", i + 1));
+        } else if step.chars().count() > MAX_STEP_CHARS {
+            faults.push(format!("step {} of the worked solution is over {MAX_STEP_CHARS} characters", i + 1));
+        }
+    }
+    let result = out.result.trim().to_string();
+    let words = tokens(&result);
+    if words.is_empty() {
+        faults.push("the worked solution has no result".to_string());
+    } else if result.chars().count() > MAX_RESULT_CHARS {
+        faults.push(format!("the result is over {MAX_RESULT_CHARS} characters; give only what the steps arrive at"));
+    }
+    let run = longest_common_run(&tokens(&out.question), &words);
+    if run >= QUOTED_RUN || (words.len() >= 4 && run >= words.len().saturating_mul(4).div_ceil(5).max(4)) {
+        faults.push(format!("the question repeats {run} consecutive words of the result"));
+    }
+    if faults.is_empty() { Ok(Worked { steps, result }) } else { Err(faults) }
+}
+
+const NUMBER_WORDS: [&str; 21] = [
+    "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen",
+    "sixteen", "seventeen", "eighteen", "nineteen", "twenty",
+];
+
+/// The numbers written in `s` as digits: "1,200" is 1200 and "3.5" is 3.5.
+/// A number that only counts off a line of a list ("2. Then...") is left out.
+fn figures(s: &str) -> Vec<f64> {
+    let c: Vec<char> = s.chars().collect();
+    let digit = |i: usize| c.get(i).is_some_and(char::is_ascii_digit);
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < c.len() {
+        if !digit(i) {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        let mut text = String::new();
+        let mut point = false;
+        while i < c.len() {
+            if digit(i) {
+                text.push(c[i]);
+            } else if c[i] == ',' && (1..=3).all(|n| digit(i + n)) && !digit(i + 4) {
+                // A thousands separator.
+            } else if c[i] == '.' && !point && digit(i + 1) {
+                point = true;
+                text.push('.');
+            } else {
+                break;
+            }
+            i += 1;
+        }
+        let opens_line = c[..start].iter().rev().take_while(|&&ch| ch != '\n').all(|ch| ch.is_whitespace());
+        let counts_off = opens_line && matches!(c.get(i), Some('.' | ')')) && c.get(i + 1).is_none_or(|ch| ch.is_whitespace());
+        if let Some(n) = text.parse::<f64>().ok().filter(|_| !counts_off) {
+            out.push(n);
+        }
+    }
+    out
+}
+
+/// The same figure, to within rounding, or as a percentage of the other.
+fn same_figure(a: f64, b: f64) -> bool {
+    let close = |a: f64, b: f64| (a - b).abs() <= 0.01 * a.abs().max(b.abs());
+    close(a, b) || close(a * 100.0, b) || close(a, b * 100.0)
+}
+
+/// Hold an answer to an apply question to the figure its worked solution
+/// arrives at. This can only remove credit.
+///
+/// The figures the result holds that the question did not supply are the
+/// ones that had to be worked out. An answer marked correct that gives
+/// figures of its own and none of those has arrived somewhere else, and is
+/// cut to partial. An answer with no figures of its own is left to the
+/// marker: it may give the result in words, or the case may not come to a
+/// number at all. A result put in another form ("a fifth" for 20%) is not
+/// recognised.
+pub fn check_result(graded: &mut Graded, worked: &Worked, question: &str, answer: &str) {
+    if graded.evidence.correctness != Correctness::Correct {
+        return;
+    }
+    let given = figures(question);
+    let supplied = |n: &f64| given.iter().any(|g| (g - n).abs() <= 1e-9 * g.abs().max(1.0));
+    let wanted: Vec<f64> = figures(&worked.result).into_iter().filter(|n| !supplied(n)).collect();
+    let own: Vec<f64> = figures(answer).into_iter().filter(|n| !supplied(n)).collect();
+    if wanted.is_empty() || own.is_empty() {
+        return;
+    }
+    // A small number may be written as a word.
+    let spelled = tokens(answer).into_iter().filter_map(|w| NUMBER_WORDS.iter().position(|n| *n == w)).map(|n| n as f64);
+    let reached = own.iter().copied().chain(spelled).any(|a| wanted.iter().any(|&w| same_figure(a, w)));
+    if !reached {
+        graded.evidence.correctness = Correctness::Partial;
+        graded.evidence.needs_narrower_probe = true;
+        graded.missing.push("the result the case comes to".to_string());
+        graded.notes.push(format!("graded correct, but the answer's figures do not include the result of the worked solution ({})", worked.result));
+    }
+}
+
 // ----------------------------------------------------------------- grade
 
 const MIN_HIT_WORDS: usize = 2;
@@ -794,6 +930,74 @@ pub fn is_give_up(answer: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn solved(question: &str, steps: &[&str], result: &str) -> ApplyProbeOut {
+        ApplyProbeOut { question: question.into(), steps: steps.iter().map(|s| s.to_string()).collect(), result: result.into() }
+    }
+
+    #[test]
+    fn working_needs_steps_and_a_result_the_question_does_not_give() {
+        let q = "A plan costs $10 a month and has 100 subscribers, and raising it to $12 loses 10 of them. What is the monthly revenue after the change?";
+        let steps = ["Subscribers left: 100 - 10 = 90.", "Revenue: 90 x $12 = $1,080."];
+        let ok = verify_worked(&solved(q, &steps, " $1,080 a month "), false).unwrap();
+        assert_eq!((ok.steps.len(), ok.result.as_str()), (2, "$1,080 a month"));
+
+        // One step is not a procedure carried out, unless the question was a narrower one.
+        assert!(verify_worked(&solved(q, &steps[..1], "$1,080 a month"), false).unwrap_err()[0].contains("1 steps"));
+        assert!(verify_worked(&solved(q, &steps[..1], "$1,080 a month"), true).is_ok());
+        assert!(verify_worked(&solved(q, &[steps[0]; 7], "$1,080 a month"), false).is_err());
+        assert!(verify_worked(&solved(q, &[steps[0], "  "], "$1,080 a month"), false).unwrap_err()[0].contains("step 2"));
+        assert!(verify_worked(&solved(q, &steps, ""), false).unwrap_err()[0].contains("no result"));
+
+        let leaked = "Raising the plan to $12 leaves ninety subscribers paying twelve dollars each. What is the monthly revenue after the change?";
+        let faults = verify_worked(&solved(leaked, &steps, "ninety subscribers paying twelve dollars each"), false).unwrap_err();
+        assert!(faults[0].contains("consecutive words of the result"), "{faults:?}");
+    }
+
+    #[test]
+    fn figures_are_read_as_numbers_and_list_numbering_is_not_one() {
+        assert_eq!(figures("It comes to $1,200, or 3.5 each. Then 7."), [1200.0, 3.5, 7.0]);
+        assert_eq!(figures("indexes 1,2,3 and 12,5"), [1.0, 2.0, 3.0, 12.0, 5.0]);
+        assert_eq!(figures("1. Count them\n 2) Multiply to get 40\n3 of them remain"), [40.0, 3.0]);
+        assert!(same_figure(20.0, 0.2) && same_figure(33.3, 33.33) && !same_figure(1080.0, 1200.0));
+    }
+
+    #[test]
+    fn a_different_figure_is_not_the_result_and_no_figure_is_left_to_the_marker() {
+        let q = "A plan costs $10 a month and has 100 subscribers, and raising it to $12 loses 10 of them. What is the monthly revenue after the change?";
+        let worked = Worked { steps: vec!["90 are left.".into(), "90 x 12 = 1,080.".into()], result: "$1,080 a month".into() };
+        let marked = |answer: &str, correctness| {
+            let evidence = Evidence { correctness, reasoning_depth: 2, completeness: 1.0, misconception: None, needs_narrower_probe: false };
+            let mut g = Graded { evidence, hits: vec![], score: QuestionScore { hits: 1, points: 1 }, missing: vec![], overclaimed: false, notes: vec![] };
+            check_result(&mut g, &worked, q, answer);
+            g
+        };
+        let right = marked("90 subscribers paying 12 each is 1080 a month.", Correctness::Correct);
+        assert_eq!((right.evidence.correctness, right.notes.len()), (Correctness::Correct, 0));
+
+        // Arrived somewhere else: the figures given in the question do not count as the learner's own.
+        let other = marked("100 subscribers at 12 is 1200 a month.", Correctness::Correct);
+        assert_eq!((other.evidence.correctness, other.evidence.needs_narrower_probe), (Correctness::Partial, true));
+        assert_eq!(other.missing, ["the result the case comes to"]);
+        assert!(other.notes[0].contains("$1,080 a month"));
+
+        // Nothing to compare: in words, or only what the question supplied.
+        assert_eq!(marked("Revenue goes up a little, because few leave.", Correctness::Correct).evidence.correctness, Correctness::Correct);
+        assert_eq!(marked("Losing 10 of 100 at $12 still earns more.", Correctness::Correct).evidence.correctness, Correctness::Correct);
+        // Credit is only ever removed.
+        assert_eq!(marked("1080", Correctness::Partial).evidence.correctness, Correctness::Partial);
+
+        // A percentage in either form, and a small number as a word.
+        let share = Worked { steps: vec![], result: "20% of them".into() };
+        let mut g = marked("x", Correctness::Correct);
+        check_result(&mut g, &share, "Of 50 users, 10 leave. What share is that?", "10 of 50 is 0.2");
+        assert_eq!(g.evidence.correctness, Correctness::Correct);
+        let votes = Worked { steps: vec![], result: "3 votes".into() };
+        check_result(&mut g, &votes, "Five servers vote. How many votes win?", "1. Count the servers.\n2. More than 2.5 are needed, so three.");
+        assert_eq!(g.evidence.correctness, Correctness::Correct);
+        check_result(&mut g, &votes, "Five servers vote. How many votes win?", "It takes 4 of them.");
+        assert_eq!(g.evidence.correctness, Correctness::Partial);
+    }
 
     #[test]
     fn quotes_are_located_by_their_words() {

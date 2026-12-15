@@ -66,6 +66,9 @@ pub(crate) fn parse_response(status: u16, resp: &Value) -> Result<Value, LlmErro
 
 impl Llm for OpenAiCompatible {
     fn complete(&self, req: &Request) -> Result<Value, LlmError> {
+        if req.role.is_video() {
+            return Err(LlmError::video_config());
+        }
         let mut call = self.agent.post(format!("{}/chat/completions", self.base)).header("content-type", "application/json");
         if let Some(key) = &self.key {
             call = call.header("authorization", format!("Bearer {key}"));

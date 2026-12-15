@@ -820,6 +820,26 @@ fn a_source_is_put_another_way_only_once_it_has_been_seen() {
 }
 
 #[test]
+fn a_question_is_answered_from_the_source_once_it_has_been_seen_or_not_at_all() {
+    let (e, _, first) = started();
+    let hidden = e.study_ask(first.kc.id, "What is a majority?".into()).unwrap_err();
+    assert!(hidden.to_string().contains("hidden"), "{hidden}");
+    assert!(e.study_ask(99, "What is a majority?".into()).is_err());
+    assert!(e.study_ask(first.kc.id, "   ".into()).is_err());
+    assert!(e.study_ask(first.kc.id, "x".repeat(501)).is_err());
+
+    let StudyStep::Tell { tell } = next(e.study_give_up(4_000).unwrap()) else { panic!("expected the source") };
+    let before = e.engine_replay().unwrap().events;
+    let passage: String = tell.source.iter().flat_map(|p| p.segments.iter().map(|s| s.text.as_str())).collect();
+    let AskResult::Answered { answer } = e.study_ask(tell.kc.id, "Why do two majorities always share a server?".into()).unwrap() else { panic!("expected an answer") };
+    assert!(!answer.text.is_empty() && !answer.grounding.is_empty() && answer.grounding.iter().all(|g| passage.contains(g.as_str())));
+    // Something the source does not speak to is not answered from anywhere else.
+    assert_eq!(e.study_ask(tell.kc.id, "Who invented Paxos?".into()).unwrap(), AskResult::NotInSource);
+    assert_eq!(e.engine_replay().unwrap().events, before, "asking is not an event");
+    assert!(probe(e.study_ack_tell().unwrap()).retest);
+}
+
+#[test]
 fn a_topic_is_split_only_when_the_model_says_it_is_too_broad() {
     let (e, _) = engine(None);
     // The offline sample offers one course whatever is named, and a single idea is never sent to a model.
@@ -1110,33 +1130,42 @@ fn low_confidence_and_placement_do_not_supply_exam_mastery() {
     assert_eq!(lock(&e.study).as_ref().unwrap().ctl.state.kcs[0].exam_streak, 0);
 }
 
+fn astra_plan() -> ModelConfig {
+    ModelConfig { api_key: Some("test-token".into()), model: Some("gpt-6.3-astra".into()),
+                  refusal_fallback: false, ..model(Provider::ChatGpt) }
+}
+
 #[test]
-fn videos_are_grounded_and_never_move_a_sitting_or_replace_its_model() {
+fn video_and_scene_questions_never_fall_back_to_the_tutor_or_an_api_key() {
     let (e, _) = engine(None);
     let id = e.course_add_sample(true).unwrap().id;
     let second = e.course_add_sample(false).unwrap();
     let waiting = e.study_next().unwrap();
     let before = lock(&e.store).events(id).unwrap();
     let status = e.model_status();
-    let sample = offline::sample_course();
-    let video = |kc, review| {
-        let encoded = e.video_lesson(id, kc, review, Some(model(Provider::Offline))).unwrap();
-        let plan: serde_json::Value = serde_json::from_str(&encoded).unwrap();
-        let scenes = plan["scenes"].as_array().unwrap();
-        for scene in scenes {
-            let quote = scene["source"].as_str().unwrap();
-            assert!(sample.chunks.iter().any(|chunk| chunk.text.contains(quote)));
-        }
-        assert!(plan["question"].is_string() && plan["answer"].is_string());
-        scenes.len()
-    };
-    assert_eq!(video(None, false), 6);
-    assert_eq!(video(None, true), 8);
-    for k in 0..6 {
-        assert_eq!(video(Some(k), false), 3);
+    let mut invalid = vec![
+        None,
+        Some(ModelConfig { api_key: None, ..astra_plan() }),
+        Some(ModelConfig { api_key: Some(" ".into()), ..astra_plan() }),
+        Some(ModelConfig { api_key: Some("sk-proj-fake".into()), ..astra_plan() }),
+        Some(ModelConfig { model: None, ..astra_plan() }),
+        Some(ModelConfig { model: Some("gpt-6.2-astra".into()), ..astra_plan() }),
+        Some(ModelConfig { model: Some("gpt-6.3-astra ".into()), ..astra_plan() }),
+        Some(ModelConfig { base_url: Some("https://example.com/".into()), ..astra_plan() }),
+    ];
+    for provider in [Provider::Offline, Provider::OpenAi, Provider::OpenAiCompatible, Provider::Anthropic] {
+        invalid.push(Some(ModelConfig { provider, ..astra_plan() }));
     }
-    assert!(e.video_lesson(id, Some(6), false, None).is_err());
-    assert!(matches!(e.video_lesson(id, None, false, Some(model(Provider::ChatGpt))), Err(MenoError::NotConfigured { .. })));
+    for config in invalid {
+        for (kc, review) in [(None, false), (None, true), (Some(0), false)] {
+            assert!(matches!(e.video_lesson(id, kc, review, config.clone()), Err(MenoError::NotConfigured { .. })));
+        }
+        assert!(matches!(e.video_ask(id, "passage".into(), "Why?".into(), config), Err(MenoError::NotConfigured { .. })));
+    }
+    let selected = Engine::video_model(Some(astra_plan())).unwrap();
+    assert_eq!(selected.describe(), "ChatGPT plan · gpt-6.3-astra");
+    assert!(matches!(e.video_lesson(id, Some(6), false, Some(astra_plan())), Err(MenoError::Failed { .. })));
+    assert!(matches!(e.video_ask(id, "invented".into(), "Why?".into(), Some(astra_plan())), Err(MenoError::Failed { .. })));
     assert_eq!(e.model_status(), status);
     assert_eq!(lock(&e.store).events(id).unwrap(), before);
     assert_eq!(e.active_id().unwrap(), second.id);
@@ -1154,9 +1183,7 @@ fn video_cache_keys_track_course_material_plan_and_goal_only() {
     assert_eq!(e.video_revision(id).unwrap(), original);
     e.course_plan(id, vec![1, 2]).unwrap();
     assert_ne!(e.video_revision(id).unwrap(), original);
-    assert!(e.video_lesson(id, Some(1), false, None).is_err());
-    let overview = e.video_lesson(id, None, false, None).unwrap();
-    assert!(!overview.contains("Election timeouts"));
+    assert!(matches!(e.video_lesson(id, Some(1), false, Some(astra_plan())), Err(MenoError::Failed { .. })));
     e.course_plan(id, vec![]).unwrap();
     e.course_goal(id, true).unwrap();
     assert_ne!(e.video_revision(id).unwrap(), original);
@@ -1168,41 +1195,6 @@ fn video_cache_keys_track_course_material_plan_and_goal_only() {
     assert!(e.video_revision(id).is_err());
     let new_id = e.course_add_sample(false).unwrap().id;
     assert_ne!(e.video_revision(new_id).unwrap(), original);
-}
-
-#[test]
-fn video_followups_require_the_selected_courses_source_and_leave_the_store_available() {
-    struct Reader(std::sync::Weak<Engine>);
-    impl Llm for Reader {
-        fn complete(&self, req: &Request) -> Result<serde_json::Value, LlmError> {
-            let engine = self.0.upgrade().unwrap();
-            assert!(engine.store.try_lock().is_ok());
-            assert!(engine.study.try_lock().is_ok());
-            match req.role {
-                Role::VideoAsk => {
-                    let body: serde_json::Value = serde_json::from_str(req.user).unwrap();
-                    assert_eq!(body["question"], "Why three?");
-                    assert!(body["passage"].as_str().unwrap().contains("majority"));
-                    Ok(serde_json::json!({"answer": "Three is a majority of five."}))
-                }
-                Role::Video => OfflineTutor::new().complete(req),
-                _ => panic!("unexpected model request"),
-            }
-        }
-        fn describe(&self) -> String { "video test".into() }
-    }
-    let (e, _) = engine(None);
-    let id = e.course_add_sample(false).unwrap().id;
-    e.llm.write().unwrap().0 = Arc::new(Reader(Arc::downgrade(&e)));
-    let before = e.engine_replay().unwrap();
-    let plan: serde_json::Value = serde_json::from_str(&e.video_lesson(id, Some(0), false, None).unwrap()).unwrap();
-    let quote = plan["scenes"][0]["source"].as_str().unwrap();
-    let ask = |source: &str, question: &str| e.video_ask(id, source.into(), question.into(), None);
-    assert_eq!(ask(quote, "Why three?").unwrap(), "Three is a majority of five.");
-    assert!(ask("Some invented source", "Why three?").is_err());
-    assert!(ask(quote, &"x".repeat(501)).is_err());
-    assert!(ask(quote, "    ").is_err());
-    assert_eq!(e.engine_replay().unwrap(), before);
 }
 
 #[test]

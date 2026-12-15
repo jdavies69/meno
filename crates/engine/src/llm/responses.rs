@@ -7,6 +7,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 pub const DEFAULT_MODEL: &str = "gpt-6.2-sol";
+pub const VIDEO_MODEL: &str = "gpt-6.3-astra";
 const ENDPOINT: &str = "https://api.openai.com/v1/responses";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -72,9 +73,26 @@ pub struct OpenAiResponses {
     options: Options,
     service: Mutex<ServiceState>,
     agent: ureq::Agent,
+    #[cfg(test)]
+    pub(crate) fixture: Option<fn(&Request) -> Value>,
 }
 
 impl OpenAiResponses {
+    /// Videos always use a dedicated ChatGPT client, independent of the tutor.
+    /// The OAuth token is opaque. Reject empty credentials and known API key
+    /// formats locally. OpenAI verifies the token and its plan permission.
+    pub fn for_video(token: &str, model: &str) -> Result<Self, LlmError> {
+        Self::check_video_config(token, model, true)?;
+        Ok(Self::new(token, Some(VIDEO_MODEL), true, Options::default(), super::MODEL_TIMEOUT))
+    }
+
+    fn check_video_config(token: &str, model: &str, plan: bool) -> Result<(), LlmError> {
+        if !plan || model != VIDEO_MODEL || token.is_empty() || token.starts_with("sk-") || !token.bytes().all(|b| b.is_ascii_graphic()) {
+            return Err(LlmError::video_config());
+        }
+        Ok(())
+    }
+
     pub fn new(credential: &str, model: Option<&str>, chatgpt_plan: bool, options: Options, timeout: Duration) -> Self {
         let agent = ureq::Agent::config_builder()
             .timeout_global(Some(timeout))
@@ -83,7 +101,9 @@ impl OpenAiResponses {
             .build()
             .into();
         Self { credential: credential.into(), model: model.unwrap_or(DEFAULT_MODEL).into(), chatgpt_plan,
-               options, service: Mutex::default(), agent }
+               options, service: Mutex::default(), agent,
+               #[cfg(test)]
+               fixture: None }
     }
 
     fn body(&self, req: &Request, speed: Option<Speed>) -> Value {
@@ -101,7 +121,7 @@ impl OpenAiResponses {
             body["service_tier"] = json!(speed.request_value());
         }
         let automatic = || match self.model.as_str() {
-            DEFAULT_MODEL | "gpt-6.2-astra" | "gpt-6.3-astra" => Some(if matches!(req.role, Role::Extractor | Role::Video) { "medium" } else { "low" }),
+            DEFAULT_MODEL | "gpt-6.2-astra" | VIDEO_MODEL => Some(if matches!(req.role, Role::Extractor | Role::Video) { "medium" } else { "low" }),
             _ => None,
         };
         if let Some(effort) = self.options.reasoning.as_deref().or_else(automatic) {
@@ -168,7 +188,10 @@ fn tier_rejection(status: u16, body: &Value, request_id: Option<&str>) -> String
     detail
 }
 
-fn completed(response: &Value) -> Result<Value, LlmError> {
+fn completed(response: &Value, role: Role) -> Result<Value, LlmError> {
+    if role.is_video() && response["model"].as_str() != Some(VIDEO_MODEL) {
+        return Err(LlmError::Http("OpenAI did not confirm GPT-6.3 Astra. This response was discarded.".into()));
+    }
     let mut text = String::new();
     for message in response["output"].as_array().into_iter().flatten() {
         if message["type"] != "message" {
@@ -187,7 +210,16 @@ fn completed(response: &Value) -> Result<Value, LlmError> {
 
 impl Llm for OpenAiResponses {
     fn complete(&self, req: &Request) -> Result<Value, LlmError> {
-        let mut request_speed = self.options.speed.filter(|_| self.service.lock().unwrap().rejection.is_none());
+        let mut request_speed = if req.role.is_video() {
+            Self::check_video_config(&self.credential, &self.model, self.chatgpt_plan)?;
+            None
+        } else {
+            self.options.speed.filter(|_| self.service.lock().unwrap().rejection.is_none())
+        };
+        #[cfg(test)]
+        if let Some(fixture) = self.fixture {
+            return completed(&fixture(req), req.role);
+        }
         loop {
             let mut resp = self.agent.post(ENDPOINT)
                 .header("authorization", format!("Bearer {}", self.credential))
@@ -197,7 +229,7 @@ impl Llm for OpenAiResponses {
             if status == 200 {
                 let response = read_response(resp.body_mut().as_reader())?;
                 self.service.lock().unwrap().last_served = Speed::from_response(&response["service_tier"]);
-                return completed(&response);
+                return completed(&response, req.role);
             }
             let body = if matches!(status, 400 | 403) {
                 resp.body_mut().read_json::<Value>().unwrap_or_default()
@@ -257,6 +289,40 @@ mod tests {
     use super::*;
 
     #[test]
+    fn video_roles_reject_other_models_providers_and_keys_before_sending() {
+        let timeout = Duration::from_secs(1);
+        for role in [Role::Video, Role::VideoAsk] {
+            let req = Request { role, system: "test", user: "test", schema: &json!({}) };
+            let rejected = |model: &dyn Llm| assert!(matches!(model.complete(&req), Err(LlmError::Config(_))));
+            rejected(&crate::offline::OfflineTutor::new());
+            rejected(&super::super::anthropic::Anthropic::with_timeout("test", None, false, None, timeout));
+            rejected(&super::super::openai::OpenAiCompatible::with_timeout(None, Some("test"), Some(VIDEO_MODEL), timeout).unwrap());
+            for (token, model, plan) in [
+                ("test", VIDEO_MODEL, false), ("test", DEFAULT_MODEL, true),
+                ("test", "gpt-6.2-astra", true), ("test", "gpt-6.3-astra-extended", true),
+                ("", VIDEO_MODEL, true), ("  ", VIDEO_MODEL, true), ("sk-proj-test", VIDEO_MODEL, true),
+            ] {
+                rejected(&OpenAiResponses::new(token, Some(model), plan, Options::default(), timeout));
+            }
+        }
+    }
+
+    #[test]
+    fn video_roles_require_the_confirmed_astra_id_in_the_completed_event() {
+        for role in [Role::Video, Role::VideoAsk] {
+            let mut response = json!({"output":[{"type":"message","content":[{"type":"output_text","text":"{}"}]}]});
+            assert!(completed(&response, role).is_err());
+            for model in [json!(null), json!("gpt-6.2-astra"), json!("gpt-6.3-astra-unknown"), json!("gpt-6.3-astra-2026-12-10"), json!(VIDEO_MODEL)] {
+                response["model"] = model.clone();
+                let event = json!({"type":"response.completed", "response":response});
+                let received = read_response(format!("data: {event}\n\n").as_bytes()).unwrap();
+                assert_eq!(completed(&received, role).is_ok(), model == VIDEO_MODEL);
+                assert!(completed(&received, Role::Prober).is_ok());
+            }
+        }
+    }
+
+    #[test]
     fn astra_video_uses_structured_streaming_and_reports_plan_limits() {
         let llm = OpenAiResponses::new("test", Some("gpt-6.3-astra"), true, Options::default(), Duration::from_secs(1));
         let req = Request { role: Role::Video, system: "test", user: "test", schema: &json!({}) };
@@ -305,7 +371,7 @@ mod tests {
         let delta = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"partial\"}\r\n\r\n";
         let complete = "event: response.completed\ndata: {\"type\":\"response.completed\",\ndata: \"response\":{\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"{\\\"ok\\\":true}\"}]}]}}\n\n";
         let stream = format!("{delta}{complete}");
-        assert_eq!(completed(&read_response(stream.as_bytes()).unwrap()).unwrap(), json!({"ok": true}));
+        assert_eq!(completed(&read_response(stream.as_bytes()).unwrap(), Role::Grader).unwrap(), json!({"ok": true}));
         assert!(matches!(read_response(delta.as_bytes()), Err(LlmError::Http(_))));
     }
 
@@ -313,7 +379,7 @@ mod tests {
     fn distinguishes_refusals_and_truncation() {
         let refusal = b"data: {\"type\":\"response.completed\",\"response\":{\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"refusal\"}]}]}}\n\n";
         let truncated = b"data: {\"type\":\"response.incomplete\",\"response\":{\"incomplete_details\":{\"reason\":\"max_output_tokens\"}}}\n\n";
-        assert!(matches!(completed(&read_response(&refusal[..]).unwrap()), Err(LlmError::Refused(_))));
+        assert!(matches!(completed(&read_response(&refusal[..]).unwrap(), Role::Grader), Err(LlmError::Refused(_))));
         assert!(matches!(read_response(&truncated[..]), Err(LlmError::Truncated)));
     }
 }

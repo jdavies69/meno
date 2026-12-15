@@ -691,3 +691,50 @@ fn exam_learners_on_four_option_questions() {
     println!("Mastered within eight independent checks out of 500: strong {}, guessing {}, improving {}", totals[0], totals[1], totals[2]);
     assert!(totals[0] > 440 && totals[1] < 25 && totals[2] > 280 && totals[2] < totals[0]);
 }
+
+#[test]
+fn knowledge_carried_from_another_course_moves_placement_and_gifts_nothing() {
+    // A chain of five: what is carried at the top also speaks for what is beneath it.
+    let chain = || graph(5, &[(0, 1, 0.8), (1, 2, 0.8), (2, 3, 0.8), (3, 4, 0.8)]);
+    let belief = |d: &Driver, k: Kc| d.state.diag.as_ref().unwrap().marginal(k);
+    let mut d = Driver::new(chain(), EngineCfg::default());
+    let before: Vec<f32> = (0..5).map(|k| belief(&d, k)).collect();
+
+    d.send(EventKind::Carried { kc: 3, level: 4, recall: 0.9 });
+    assert!(belief(&d, 3) > before[3] + 0.1, "{} from {}", belief(&d, 3), before[3]);
+    assert!(belief(&d, 0) > before[0] && belief(&d, 2) > before[2]);
+    // It is not a question, and it is counted once.
+    assert_eq!(d.state.diag.as_ref().unwrap().asked(), 0);
+    let once = belief(&d, 3);
+    d.send(EventKind::Carried { kc: 3, level: 5, recall: 0.9 });
+    assert_eq!(belief(&d, 3), once);
+    // Nothing is given: no memory, no level, and placement goes on asking.
+    assert!(d.state.kcs.iter().all(|k| k.mem.is_none() && k.level == 0));
+    assert_eq!(d.state.kcs.iter().map(|k| k.carried).collect::<Vec<_>>(), [false, false, false, true, false]);
+    assert_eq!(d.state.mode, Mode::Placement);
+    assert!(matches!(d.engine.next_action(&d.state, d.now), Action::Probe { purpose: Purpose::Placement, .. }));
+
+    // Held below the level that counts as understood: no evidence.
+    let mut weak = Driver::new(chain(), EngineCfg::default());
+    weak.send(EventKind::Carried { kc: 3, level: 3, recall: 0.9 });
+    assert_eq!((0..5).map(|k| belief(&weak, k)).collect::<Vec<_>>(), before);
+
+    // Outside placement it is accepted and changes nothing.
+    let mut late = Driver::new(chain(), no_placement());
+    let was = late.state.clone();
+    late.send(EventKind::Carried { kc: 3, level: 5, recall: 0.9 });
+    assert!(late.state == was);
+    assert!(late.engine.apply(&mut late.state, &Event { ts: 0, kind: EventKind::Carried { kc: 9, level: 5, recall: 0.9 } }).is_err());
+
+    // The log replays to the same state, and an older log without the event still reads.
+    let (replayed, _) = Engine::new(chain(), EngineCfg::default()).replay(&[], &d.log).unwrap();
+    assert!(replayed == d.state);
+    let json = serde_json::to_string(&d.log[0]).unwrap();
+    assert!(json.contains(r#""kind":"carried""#), "{json}");
+
+    // Whatever placement goes on to infer from it is provisional, never a
+    // level that has to be earned.
+    let mut all = Driver::new(graph(1, &[]), EngineCfg::default());
+    all.send(EventKind::Carried { kc: 0, level: 5, recall: 0.9 });
+    assert!(all.state.kcs[0].level <= 2);
+}

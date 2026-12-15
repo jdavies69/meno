@@ -89,6 +89,9 @@ struct CoursesView: View {
                     }
                 }
             }
+            if !model.understood.isEmpty {
+                UnderstoodConcepts(concepts: model.understood)
+            }
             if !model.archived.isEmpty {
                 ArchivedCourses(model: model)
             }
@@ -847,6 +850,68 @@ private struct CourseCard: View {
             return "\(mastered) · next review in \(Format.span(ms: next - now))\(aside)"
         }
         return mastered + aside
+    }
+}
+
+// MARK: - What you understand
+
+/// Every concept shown to be understood, whichever course it was learned in.
+/// A new course starts from these. Collapsed until asked for.
+private struct UnderstoodConcepts: View {
+    let concepts: [UnderstoodView]
+    @State private var shown = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button {
+                shown.toggle()
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: shown ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 9, weight: .semibold))
+                        .frame(width: 10)
+                    Text("What you understand (\(concepts.count))").font(.ui(12.5, weight: .medium))
+                }
+                .foregroundStyle(Palette.muted)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint(shown ? "Hide the concepts you understand" : "Show the concepts you understand")
+
+            if shown {
+                Text("Concepts you have been tested on and can do independently, across all your courses. A new course starts from these, and still checks them.")
+                    .font(.ui(12.5))
+                    .foregroundStyle(Palette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                VStack(spacing: 0) {
+                    ForEach(Array(concepts.enumerated()), id: \.offset) { index, concept in
+                        if index > 0 { Hairline() }
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                Text(concept.title).font(.ui(13.5, weight: .medium)).lineLimit(1)
+                                Spacer(minLength: 8)
+                                Text(concept.archived ? "\(concept.courseTitle) (archived)" : concept.courseTitle)
+                                    .font(.ui(12))
+                                    .foregroundStyle(Palette.faint)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                            }
+                            Text(concept.statement)
+                                .font(.ui(12.5))
+                                .foregroundStyle(Palette.muted)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .textSelection(.enabled)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 11)
+                    }
+                }
+                .background(Palette.card, in: RoundedRectangle(cornerRadius: Metrics.radius, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: Metrics.radius, style: .continuous).strokeBorder(Palette.border, lineWidth: 1))
+            }
+        }
+        .padding(.top, 6)
     }
 }
 

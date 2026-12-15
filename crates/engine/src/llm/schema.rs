@@ -44,6 +44,16 @@ pub struct ExplainOut {
     pub grounding: Vec<String>,
 }
 
+/// An answer to a question the learner asked about a passage.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct AnswerOut {
+    /// Whether the passage answers the question.
+    pub in_passage: bool,
+    pub answer: String,
+    /// Verbatim quotes from the passage that the answer rests on.
+    pub grounding: Vec<String>,
+}
+
 // ---------------------------------------------------------------- Video
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -179,6 +189,23 @@ pub struct AreasOut {
     pub areas: Vec<AreaGroup>,
 }
 
+// --------------------------------------------------------------- Matcher
+
+/// A component of a new course and something the learner already holds that
+/// says the same thing.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Match {
+    /// The number of the new component.
+    pub component: u32,
+    /// The number of the statement already held.
+    pub known: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct MatchOut {
+    pub matches: Vec<Match>,
+}
+
 // ---------------------------------------------------------------- Prober
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -202,6 +229,17 @@ pub struct ChoiceProbeOut {
     pub correct: String,
     /// Three wrong ones.
     pub distractors: Vec<Distractor>,
+}
+
+/// A question that asks for a procedure to be carried out, with the case
+/// worked through. The learner sees the working only after answering.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ApplyProbeOut {
+    pub question: String,
+    /// The case worked through, in order, one step to an entry.
+    pub steps: Vec<String>,
+    /// What the steps arrive at, and nothing else.
+    pub result: String,
 }
 
 // ---------------------------------------------------------------- Grader
@@ -324,6 +362,9 @@ pub fn scope() -> Value {
 pub fn explain() -> Value {
     strictify(schema_for!(ExplainOut).to_value())
 }
+pub fn answer() -> Value {
+    strictify(schema_for!(AnswerOut).to_value())
+}
 pub fn video() -> Value {
     strictify(schema_for!(VideoOut).to_value())
 }
@@ -336,11 +377,17 @@ pub fn extract() -> Value {
 pub fn areas() -> Value {
     strictify(schema_for!(AreasOut).to_value())
 }
+pub fn matches() -> Value {
+    strictify(schema_for!(MatchOut).to_value())
+}
 pub fn probe() -> Value {
     strictify(schema_for!(ProbeOut).to_value())
 }
 pub fn probe_with_choices() -> Value {
     strictify(schema_for!(ChoiceProbeOut).to_value())
+}
+pub fn probe_with_solution() -> Value {
+    strictify(schema_for!(ApplyProbeOut).to_value())
 }
 pub fn grade() -> Value {
     strictify(schema_for!(GradeOut).to_value())

@@ -21,9 +21,13 @@ pub enum ProbeKind {
     EdgeCase,
     DevilsAdvocate,
     Connect,
+    /// Carry the procedure out on a concrete case. Asked of procedures only.
+    Apply,
 }
 
 impl ProbeKind {
+    /// The rotation every component takes. `Apply` is not in it: the
+    /// scheduler adds it for a procedure.
     pub const ALL: [ProbeKind; 6] = [
         ProbeKind::Predict,
         ProbeKind::ExplainWhy,

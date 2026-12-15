@@ -96,6 +96,13 @@ pub enum EventKind {
     /// back by leaving it out of a later plan.
     Planned { aside: Vec<Kc> },
     StudyGoal { exam: bool },
+    /// The learner holds a component in another course that matches `kc`:
+    /// there it stood at `level`, tested directly, with predicted recall
+    /// `recall` at the time. Placement, while it is running, takes this as
+    /// weak evidence that `kc` is known. It gives no level and no review: the
+    /// component is still asked about, or inferred and then checked, like any
+    /// other. Outside placement it changes nothing.
+    Carried { kc: Kc, level: u8, recall: f32 },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -125,6 +132,8 @@ pub struct KcState {
     pub explain_pass: bool,
     /// Placed as known by inference and not yet tested directly.
     pub inferred: bool,
+    /// Placement was told the learner holds a matching component in another course.
+    pub carried: bool,
     /// Placement posterior, kept for display.
     pub belief: Option<f32>,
     pub told_at: Option<Ts>,
@@ -342,11 +351,20 @@ impl std::error::Error for ApplyError {}
 pub struct Engine {
     pub graph: KcGraph,
     pub cfg: EngineCfg,
+    /// The components that are procedures. They are also asked to be carried
+    /// out on a concrete case. Only the choice of question looks at this: the
+    /// kind asked is in the log, so replay does not depend on it.
+    pub procedures: BTreeSet<Kc>,
 }
 
 impl Engine {
     pub fn new(graph: KcGraph, cfg: EngineCfg) -> Self {
-        Self { graph, cfg }
+        Self { graph, cfg, procedures: BTreeSet::new() }
+    }
+
+    pub fn with_procedures(mut self, procedures: impl IntoIterator<Item = Kc>) -> Self {
+        self.procedures = procedures.into_iter().collect();
+        self
     }
 
     pub fn initial_state(&self, params: &[f32]) -> Result<State, String> {
@@ -373,7 +391,7 @@ impl Engine {
     /// The engine for the course as it was when it had only its first `kcs`
     /// components.
     fn as_it_was(&self, kcs: usize) -> Self {
-        Self { graph: self.graph.prefix(kcs), cfg: self.cfg.clone() }
+        Self { graph: self.graph.prefix(kcs), cfg: self.cfg.clone(), procedures: self.procedures.clone() }
     }
 
     /// Fold a whole log. The result depends on nothing but the arguments.
@@ -614,6 +632,20 @@ impl Engine {
                 // They hold the state at its old size.
                 state.checkpoints.clear();
                 Ok(abandoned)
+            }
+            EventKind::Carried { kc, level, .. } => {
+                check(*kc)?;
+                if state.mode == Mode::Placement && *level >= self.cfg.mastery_level
+                    && let Some(d) = state.diag.as_mut()
+                {
+                    d.carry(&self.graph, &self.cfg.diag, *kc);
+                    state.kcs[*kc].carried = true;
+                    // Nothing may be left to ask.
+                    if state.episode.is_none() && d.settled(&self.cfg.diag) {
+                        self.finish_placement(state, ev.ts);
+                    }
+                }
+                Ok(None)
             }
             EventKind::StudyGoal { exam } => {
                 if state.exam == *exam { return Ok(None); }

@@ -19,7 +19,6 @@ pub const DESCRIPTION: &str = "offline sample (no model: fixed questions, word-m
 
 pub(crate) mod source;
 pub mod cards;
-mod video;
 
 /// The display name is derived, never stored as a replacement key.
 pub fn note_title(kc: &crate::store::KcContent) -> Option<String> {
@@ -31,7 +30,6 @@ pub fn note_title(kc: &crate::store::KcContent) -> Option<String> {
 pub(crate) fn sample_component(kc: &crate::store::KcContent) -> bool {
     SAMPLE_KCS.iter().any(|k| k.statement == kc.statement && k.slug == kc.slug)
 }
-
 
 // ---------------------------------------------------------- sample course
 
@@ -77,6 +75,9 @@ struct SampleKc {
     /// right one, then three wrong ones. Where the component lists a
     /// misconception, the first wrong one is what it leads to.
     options: [&'static str; 4],
+    /// For a procedure, a case to carry it out on: the question, the steps
+    /// of the working, and what they arrive at.
+    apply: Option<(&'static str, &'static [&'static str], &'static str)>,
 }
 
 const SAMPLE_KCS: [SampleKc; 6] = [
@@ -113,6 +114,7 @@ const SAMPLE_KCS: [SampleKc; 6] = [
             "Two candidates can both win a term, and the one with the lower server id then gives way.",
             "A candidate needs votes only from most of the servers it can still reach.",
         ],
+        apply: None,
     },
     SampleKc {
         slug: "term-numbers",
@@ -143,6 +145,7 @@ const SAMPLE_KCS: [SampleKc; 6] = [
             "Terms are compared only during elections, so a stale leader is noticed at the next vote.",
             "Servers compare wall-clock timestamps, and the most recent message wins.",
         ],
+        apply: None,
     },
     SampleKc {
         slug: "split-vote-prevention",
@@ -177,6 +180,16 @@ const SAMPLE_KCS: [SampleKc; 6] = [
             "Every server waits the same fixed time, and the previous leader breaks any tie.",
             "Tied candidates share the term, and the cluster picks between them at the next commit.",
         ],
+        apply: Some((
+            "Five servers have election timeouts of 150, 180, 210, 240 and 300 ms, and the leader crashes at the same instant for all of them. Carry the election through: which server ends up leading, and what do the other four do?",
+            &[
+                "The 150 ms timer runs out first, so that server becomes a candidate while the other four are still waiting.",
+                "It asks the others for their votes, and none of them has voted yet in the new term, so they grant them.",
+                "With a majority it becomes leader and sends heartbeats straight away.",
+                "The heartbeats reset the other four timers before they run out, so none of them starts an election.",
+            ],
+            "The server with the 150 ms timeout wins, and the other four never start an election of their own.",
+        )),
     },
     SampleKc {
         slug: "log-matching",
@@ -211,6 +224,7 @@ const SAMPLE_KCS: [SampleKc; 6] = [
             "Entries match when their index agrees; the term is recorded only for elections.",
             "A follower accepts every append, and the leader repairs any mismatch later.",
         ],
+        apply: None,
     },
     SampleKc {
         slug: "leader-completeness",
@@ -245,6 +259,7 @@ const SAMPLE_KCS: [SampleKc; 6] = [
             "A voter backs whichever candidate asks first, and the new leader copies what it lacks.",
             "The longer log always wins the vote, whichever terms its entries come from.",
         ],
+        apply: None,
     },
     SampleKc {
         slug: "commit-current-term",
@@ -275,6 +290,15 @@ const SAMPLE_KCS: [SampleKc; 6] = [
             "A new leader discards entries from older terms and asks clients to send them again.",
             "Older entries commit only after every server, not just a majority, holds a copy.",
         ],
+        apply: Some((
+            "A leader in term 4 has entries from terms 2, 2 and 3 at indexes 1 to 3, each stored on three of five servers and none committed. It appends an entry of its own at index 4, which reaches three servers. Which of the four entries are now committed, and in what order did that become true?",
+            &[
+                "Indexes 1 to 3 are from earlier terms, so their three copies do not let the leader commit them by counting.",
+                "Index 4 is from the leader's own term and is on a majority, so the leader commits it by counting replicas.",
+                "Committing index 4 commits every entry before it, which takes indexes 1 to 3 with it.",
+            ],
+            "All four entries are committed together, and only once the term 4 entry is on a majority.",
+        )),
     },
 ];
 
@@ -549,6 +573,15 @@ fn probe(prompt: &str) -> Value {
         [&kc.open, &kc.retest, &kc.narrow]
     };
     let question = order.iter().flat_map(|list| list.iter()).find(|q| !asked.contains(q)).copied().unwrap_or("");
+    // A procedure has one case to carry out. Once that has been asked, an
+    // ordinary question goes back with nothing worked: the checks keep the
+    // question and it is marked like any other.
+    if prompt.starts_with("Question type: apply\n") && !prompt.contains(roles::CHOICES_REQUESTED) {
+        return match kc.apply.filter(|a| !asked.contains(&a.0) && !prompt.contains("A narrower question is requested")) {
+            Some((case, steps, result)) => json!({ "question": case, "steps": steps, "result": result }),
+            None => json!({ "question": question, "steps": [], "result": "" }),
+        };
+    }
     if !prompt.contains(roles::CHOICES_REQUESTED) {
         return json!({ "question": question });
     }
@@ -579,6 +612,25 @@ fn note_stem(sentence: &str) -> String {
         .filter(|w| !w.is_empty()).take(3).collect::<Vec<_>>().join("-");
     stem.truncate(58);
     stem.trim_end_matches('-').to_string()
+}
+
+/// The key points again, if the question shares a word with the passage or
+/// with them; otherwise the passage does not answer it. No more than that
+/// can be said without reading the question.
+fn answer(prompt: &str) -> Value {
+    let quoted = |l: &str| l.trim().strip_prefix('"').and_then(|l| l.strip_suffix('"')).map(str::to_string);
+    let passage: Vec<String> = section(prompt, "\nPassage:\n", "\n\nKey points:\n").lines().filter_map(quoted).collect();
+    let points: Vec<&str> = section(prompt, "\nKey points:\n", "\n\n").lines().filter_map(|l| l.trim().strip_prefix("- ")).collect();
+    let question = section(prompt, "\n<question>\n", "\n</question>");
+    let about = keywords(&format!("{} {}", passage.join(" "), points.join(" ")));
+    if overlap(question, &about).0 == 0 {
+        return json!({ "in_passage": false, "answer": "", "grounding": [] });
+    }
+    json!({
+        "in_passage": true,
+        "answer": format!("The passage puts it this way. {} That is as far as the offline sample can take a question: it repeats what the source says.", points.join(" ")),
+        "grounding": passage.into_iter().take(1).collect::<Vec<_>>(),
+    })
 }
 
 /// Preserve the offline chain, using only answerable source sentences.
@@ -644,11 +696,13 @@ impl Llm for OfflineTutor {
             Role::Prober => Ok(probe(req.user)),
             Role::Grader => Ok(grade(req.user)),
             Role::Extractor => Ok(extract(req.user)),
+            Role::Explainer if req.user.contains("\nLearner's question:\n") => Ok(answer(req.user)),
             Role::Explainer => Ok(explain(req.user)),
-            Role::Video => video::plan(req.user),
-            Role::VideoAsk => Err(LlmError::Config("Questions about a video need a connected model.".into())),
+            Role::Video | Role::VideoAsk => Err(LlmError::video_config()),
             // Whatever is named, one course is what the sample can offer.
             Role::Scoper => Ok(json!({ "broad": false, "modules": [] })),
+            // It cannot judge whether two statements say the same thing.
+            Role::Matcher => Ok(json!({ "matches": [] })),
             Role::Sorter => Err(LlmError::Config("the offline sample cannot sort a course into areas. Choose a model in Settings.".into())),
             Role::Primer => Err(LlmError::Config(
                 "the offline sample cannot write a source from a topic. Add a text file or a URL instead, or choose a model in Settings.".into(),
@@ -666,6 +720,18 @@ mod tests {
     use super::*;
     use meno_core::evidence::{RatingCfg, Verdict};
     use meno_core::{KcGraph, ProbeKind};
+
+    #[test]
+    fn each_procedure_has_a_case_that_passes_the_checks_and_nothing_else_does() {
+        let c = sample_course();
+        for (i, k) in SAMPLE_KCS.iter().enumerate() {
+            assert_eq!(k.apply.is_some(), k.kind == KcKind::Procedure, "{}", k.slug);
+            let Some((question, steps, result)) = k.apply else { continue };
+            assert_eq!(guards::check_probe(question, &c.kcs[i], &c.chunks, &[]), Vec::<String>::new(), "{}", k.slug);
+            let out = crate::llm::schema::ApplyProbeOut { question: question.into(), steps: steps.iter().map(|s| s.to_string()).collect(), result: result.into() };
+            assert_eq!(guards::verify_worked(&out, false).err(), None, "{}", k.slug);
+        }
+    }
 
     #[test]
     fn the_sample_is_grounded_and_its_graph_runs_prerequisites_first() {
@@ -781,7 +847,7 @@ mod tests {
         let c = sample_course();
         let tutor = OfflineTutor::new();
         let verdict = |kc: usize, answer: &str| {
-            let (graded, _) = roles::grade(&tutor, SAMPLE_KCS[kc].open[0], answer, &c.kcs[kc], &c.chunks, 0.7).unwrap();
+            let (graded, _) = roles::grade(&tutor, SAMPLE_KCS[kc].open[0], answer, &c.kcs[kc], &c.chunks, 0.7, None).unwrap();
             assert!(!graded.overclaimed, "the offline grader only quotes the learner: {:?}", graded.notes);
             (graded.evidence.verdict(&RatingCfg::default()), graded.hits, graded.evidence.misconception)
         };

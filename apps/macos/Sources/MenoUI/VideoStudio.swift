@@ -12,28 +12,27 @@ struct VideoPage: Identifiable {
 
 extension SettingsStore {
     var hasVideoAccount: Bool {
-        provider == .chatGPT && chatGPT.account(chatGPTAccountID)?.credentials != nil
+        !demo && provider == .chatGPT && chatGPT.account(chatGPTAccountID)?.credentials != nil
     }
 
     /// Video requests always use the plan. They never switch the tutor,
     /// change saved speed preferences, or fall back to API billing.
     func videoConfig() async throws -> ModelConfig {
-        if demo { return modelConfig() }
+        guard !demo else { throw VideoError("Video lessons require GPT‑6.3 Astra on a connected ChatGPT plan.") }
         guard hasVideoAccount, let id = chatGPTAccountID else { throw ChatGPTError.reconnect }
         let token = try await chatGPT.accessToken(for: id)
         let catalog = try await ChatGPTAuth.availableModelIDs(accessToken: token)
         try Task.checkCancellation()
         guard provider == .chatGPT, chatGPTAccountID == id, hasVideoAccount else { throw ChatGPTError.reconnect }
-        return try Self.videoConfig(token: token, available: catalog, preferred: hostedOptions(for: .chatGPT).model)
+        return try Self.videoConfig(token: token, available: catalog)
     }
 
-    static func videoConfig(token: String, available: [String], preferred: String) throws -> ModelConfig {
-        let supported = HostedModel.openAI.map(\.id)
-        let choices = [HostedModel.astra.id, preferred] + supported
-        guard let model = choices.first(where: { available.contains($0) && supported.contains($0) }) else {
-            throw ChatGPTError("This ChatGPT account doesn’t offer a supported video lesson model. Check your account in Settings.")
+    static func videoConfig(token: String, available: [String]) throws -> ModelConfig {
+        guard !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw ChatGPTError.reconnect }
+        guard available.contains(HostedModel.astra.id) else {
+            throw ChatGPTError("Video lessons require GPT‑6.3 Astra. This ChatGPT account doesn’t list it. Choose an account with Astra access in Settings.")
         }
-        return ModelConfig(provider: .chatGpt, apiKey: token, model: model, baseUrl: nil,
+        return ModelConfig(provider: .chatGpt, apiKey: token, model: HostedModel.astra.id, baseUrl: nil,
                            refusalFallback: false, reasoningEffort: nil, serviceTier: nil)
     }
 }
@@ -84,7 +83,8 @@ final class VideoStudio {
         return try await client.read {
             let revision = try $0.videoRevision(id: id)
             let all = try library.list()
-            return (all.filter { $0.revision == revision }, all.filter { $0.revision != revision })
+            let groups = Dictionary(grouping: all) { $0.isCurrent(for: revision) }
+            return (groups[true] ?? [], groups[false] ?? [])
         }
     }
 
@@ -104,7 +104,21 @@ final class VideoStudio {
 
     func waitForCompletion() async { await task?.value }
 
-    func create(_ kind: VideoKind, page: VideoPage, settings: SettingsStore) {
+    private enum Source {
+        case newLesson(SettingsStore, dark: Bool)
+        case saved(UUID)
+    }
+
+    func create(_ kind: VideoKind, page: VideoPage, settings: SettingsStore, dark: Bool) {
+        start(kind, page: page, source: .newLesson(settings, dark: dark), narration: settings.narration)
+    }
+
+    /// Reuse only the original, verified Astra script. Never send the course again.
+    func updateNarration(_ video: SavedVideo, page: VideoPage, narration: NarrationOptions) {
+        start(video.kind, page: page, source: .saved(video.id), narration: narration)
+    }
+
+    private func start(_ kind: VideoKind, page: VideoPage, source: Source, narration: NarrationOptions) {
         let id = page.course.id
         guard job == nil, let client, let library = library(id) else { return }
         let request = Job(page: page, kind: kind)
@@ -112,7 +126,7 @@ final class VideoStudio {
         failure = nil
         finished = nil
         progress = nil
-        stage = demo ? "Preparing the sample lesson…" : "Checking your ChatGPT plan…"
+        stage = "Preparing the lesson…"
         task = Task {
             defer {
                 if self.job?.id == request.id {
@@ -121,21 +135,39 @@ final class VideoStudio {
                 }
             }
             do {
-                let config = try await settings.videoConfig()
-                try Task.checkCancellation()
-                let model = HostedModel.openAI.first { $0.id == config.model }?.title ?? "Offline sample"
-                stage = demo ? "Preparing the sample lesson…" : "Writing the lesson with \(model)…"
-                let (revision, lesson) = try await client.read { engine in
-                    let revision = try engine.videoRevision(id: id)
-                    let raw = try engine.videoLesson(id: id, kc: kind.kc, review: kind == .review, config: config)
-                    return (revision, try JSONDecoder().decode(VideoLesson.self, from: Data(raw.utf8)))
+                let lesson: VideoLesson, revision: String, dark: Bool, original: SavedVideo?
+                switch source {
+                case .newLesson(let settings, let appearance):
+                    stage = "Checking for GPT‑6.3 Astra on your ChatGPT plan…"
+                    let config = try await settings.videoConfig()
+                    try Task.checkCancellation()
+                    guard config.model == HostedModel.astra.id, config.provider == .chatGpt else {
+                        throw VideoError("Video lessons require GPT‑6.3 Astra on a connected ChatGPT plan.")
+                    }
+                    stage = "Writing the lesson with GPT‑6.3 Astra…"
+                    (revision, lesson) = try await client.read { engine in
+                        let revision = try engine.videoRevision(id: id)
+                        let raw = try engine.videoLesson(id: id, kc: kind.kc, review: kind == .review, config: config)
+                        return (revision, try JSONDecoder().decode(VideoLesson.self, from: Data(raw.utf8)))
+                    }
+                    dark = appearance
+                    original = nil
+                case .saved(let videoID):
+                    guard let saved = try await self.saved(id).current.first(where: { $0.id == videoID && $0.kind == kind }),
+                          let appearance = saved.dark else {
+                        throw VideoError("This video no longer matches the course. Make a new version to update the lesson.")
+                    }
+                    original = saved
+                    revision = saved.revision
+                    lesson = saved.lesson
+                    dark = appearance
                 }
                 try Task.checkCancellation()
                 let url = FileManager.default.temporaryDirectory.appendingPathComponent("Meno-\(request.id).mp4")
                 defer { try? FileManager.default.removeItem(at: url) }
                 stage = "Recording narration and animating the lesson…"
                 progress = 0
-                let starts = try await LessonMovie.render(lesson, to: url) { [weak self] fraction in
+                let starts = try await LessonMovie.render(lesson, dark: dark, narration: narration, to: url) { [weak self] fraction in
                     Task { @MainActor in
                         guard let self, self.job?.id == request.id else { return }
                         self.progress = max(self.progress ?? 0, min(1, fraction))
@@ -146,9 +178,9 @@ final class VideoStudio {
                     throw VideoError("The course changed while the video was being made. Create it again with the new material.")
                 }
                 try Task.checkCancellation()
-                let video = SavedVideo(id: request.id, kind: kind, revision: revision, created: .now,
-                                       model: model, lesson: lesson, starts: starts)
-                try library.save(video, from: url)
+                let video = SavedVideo(id: request.id, kind: kind, revision: revision, created: original?.created ?? .now,
+                                       model: HostedModel.astra.id, dark: dark, lesson: lesson, starts: starts, narration: narration)
+                try library.save(video, from: url, replacing: original?.id)
                 finished = (id, video)
             } catch {
                 guard !Task.isCancelled, self.job?.id == request.id else { return }

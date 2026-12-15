@@ -65,6 +65,7 @@ fn mark(s: &Store, kc: usize, t: i64, old: bool) {
         &c.content.kcs[kc],
         &c.content.chunks,
         0.7,
+        None,
     )
     .unwrap();
     let seq = event(
@@ -209,6 +210,7 @@ fn remark(s: &Store) {
         &c.content.kcs[0],
         &c.content.chunks,
         0.7,
+        None,
         &[],
         None,
     )

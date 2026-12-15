@@ -8,6 +8,7 @@ pub mod guards;
 pub mod ingest;
 pub mod llm;
 pub mod offline;
+pub mod record;
 pub mod reports;
 pub mod roles;
 pub mod store;
