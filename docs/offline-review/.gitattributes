@@ -1,7 +1,0 @@
-*.csv -text whitespace=cr-at-eol
-*.html -text -diff
-*.pdf binary
-*.zip binary
-*.xlsx binary
-*.png binary
-*.jpg binary

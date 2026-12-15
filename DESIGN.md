@@ -696,11 +696,10 @@ being caught, so the declaration cannot go stale.
 
 ## 7. Not done
 
-- The live grader run above. Nothing in this repository has called a real model
-  for evaluation, so Cohen's kappa and the live false-pass rate are unknown.
-  Until it is run there is also no measure of how often the tighter leak check
-  sends a real model's question back for another draft, or to the fixed
-  template; `eval --live` reports both, and fails above one template in four.
+- Broader live evaluation. Section 5 records two runs of `eval --live` against
+  `claude-opus-5-5` over 6 short passages; it has not been re-run since the
+  `egg-cause-only` relabel, nor tested across other providers, larger courses,
+  or independent label sets.
 - The probe leak check is lexical. It now catches a rubric point restated in
   its own words in any order or inflection, or offered as a premise, but a
   point given away in words it shares nothing with ("the air presses down
@@ -711,8 +710,9 @@ being caught, so the declaration cannot go stale.
   Closing this needs a model in the check (a question graded against its own
   rubric should score nothing), which costs a call per question and was left
   out so that a follow-up is not kept waiting for it.
-- `apply` questions have been run with the offline sample and scripted models,
-  not a real one. The working is checked for form only: whether its steps are
+- `apply` questions have been run against a real model only on the single
+  procedure case in `eval --live` (section 5), where working was checked for
+  form only: whether its steps are
   right, and arrive at its result, rests on the model, and a wrong worked
   solution both misleads the grader and is shown to the learner. How often a
   real model's working fails its checks is unmeasured; `eval --live` counts it.
